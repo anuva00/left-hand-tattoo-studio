@@ -35,7 +35,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #load{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:var(--room);font-size:20px}
 #load i{width:240px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 #load u{display:block;height:100%;width:0;background:var(--violet)}
-#note{position:absolute;left:50%;top:16px;transform:translateX(-50%);max-width:min(90%,460px);padding:10px 16px;border-radius:10px;background:var(--ink);color:#221c22;opacity:0;pointer-events:none;transition:opacity .2s}
+#note{z-index:3;position:absolute;left:50%;top:16px;transform:translateX(-50%);max-width:min(90%,460px);padding:10px 16px;border-radius:10px;background:var(--ink);color:#221c22;opacity:0;pointer-events:none;transition:opacity .2s}
 #note.on{opacity:1}
 .set label{display:grid;grid-template-columns:auto auto;justify-content:space-between;gap:0 12px;width:142px;font-size:14px;color:var(--soft)}
 .set output{color:var(--ink);font-variant-numeric:tabular-nums}
@@ -111,3 +111,27 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radiu
 #zoneKey .soft{color:var(--soft)}
 @media(max-width:900px){#tree{width:200px}}
 @media(max-width:700px){#mid{position:relative}#tree{position:absolute;inset:0 auto 0 0;z-index:3;width:min(80vw,270px);box-shadow:8px 0 24px #0008}}
+
+/* Reference photos for tracing: between the skin and the ink, and never able to take a press themselves */
+#refs{position:absolute;overflow:hidden;pointer-events:none;contain:strict}
+#refs .refItem{position:absolute;left:0;top:0;overflow:hidden;transform-origin:50% 50%;will-change:transform}
+#refs .refItem img{position:absolute;max-width:none;-webkit-user-select:none;user-select:none}
+#refs .refFrame{position:absolute;left:0;top:0;transform-origin:50% 50%;outline:2px dashed var(--violet);outline-offset:0}
+#refs .refKnob{position:absolute;left:0;top:0;width:18px;height:18px;border-radius:50%;background:var(--violet);border:2px solid #fff;box-shadow:0 0 0 1px #0006}
+#refs .refBand{position:absolute;border:2px dashed #fff;background:#a58bff33;box-shadow:0 0 0 1px #0008}
+#refPanel{display:block;width:268px;max-width:calc(100% - 20px);padding:10px 12px;overflow-y:auto;font-size:13px;z-index:2}
+#refPanel[hidden]{display:none}
+#refPanel .refTop{display:grid;gap:2px;margin-bottom:8px}#refPanel .refWhere,#refPanel .refHelp{color:var(--soft);font-size:12px}
+#refPanel .refRow{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+#refPanel button{min-height:34px;padding:0 10px}
+#refPanel .refSeg{display:flex;border-radius:8px;background:#0003}
+#refPanel .refList{list-style:none;margin:6px 0;padding:0;display:grid;gap:2px}
+#refPanel .refList li{display:flex;align-items:center;gap:6px;border-radius:8px;padding:0 4px}
+#refPanel .refList li.on{background:#a58bff33}
+#refPanel .refName{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none}
+#refPanel .refBin{background:none;color:var(--soft)}
+#refPanel .refEdit{display:grid;gap:6px;margin-top:6px}#refPanel .refEdit[hidden]{display:none}
+#refPanel .refEdit label{display:flex;align-items:center;gap:8px}
+#refPanel .refEdit input[type=range]{flex:1}#refPanel .refEdit input[type=number]{width:74px}
+#refPanel .refHelp{margin:8px 0 0}
+#refPanel .refShow{display:flex;align-items:center;gap:6px;margin-left:auto}

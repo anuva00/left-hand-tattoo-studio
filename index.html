@@ -59,12 +59,15 @@
 </aside>
 <main id="stage">
   <canvas id="gl"></canvas>
+  <div id="refs" hidden aria-hidden="true"></div>
   <canvas id="over" role="img" aria-label="Drawing area. Flat skin on the left, 3D hand on the right."></canvas>
   <div id="split" role="separator" aria-label="Drag to resize the two sides"></div>
   <div class="hud" id="hudL">
     <button id="fit2">Fit</button>
     <button id="paper" aria-pressed="false">Paper</button>
+    <button id="refBtn" aria-pressed="false" title="Lay a photo over the flat hand to trace from. It is never part of the design">Reference</button>
   </div>
+  <div class="hud" id="refPanel" hidden></div>
   <div id="cube" role="group" aria-label="View cube: click a side to look at the hand from there, click a corner for a three-quarter view, or drag to turn it"></div>
   <div class="hud" id="zoneKey" hidden><span><i class="fast"></i>Fades fast</span><span><i class="soon"></i>Fades sooner</span><span class="soft">General guide. Ask your artist.</span></div>
   <div class="hud" id="hudS">
@@ -100,6 +103,8 @@
   <div class="grp" id="selActs">
     <button id="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
     <button id="mirror" title="Flip left to right">Mirror</button>
+    <label class="chk" title="Off: a drawing keeps its exact shape on the flat sheet and wraps with the skin. On: when you move, turn or resize it in the 3D view it keeps its shape as you see it there, and the flat side shows the compensated shape for the stencil"><input type="checkbox" id="decal"> Straight in 3D view</label>
+    <button id="straight" title="Lay the chosen drawing out again so it looks undistorted from the present 3D view. Turn the hand first to choose the direction; Undo puts it back">Straighten to view</button>
     <button id="up" title="One step in front">Forward</button>
     <button id="down" title="One step behind">Back</button>
     <button id="del" title="Delete">Delete</button>

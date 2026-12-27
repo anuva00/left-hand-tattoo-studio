@@ -46,7 +46,11 @@ export function readSvg(text) {
   const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0;width:1000px;height:1000px;opacity:0;pointer-events:none;overflow:hidden';
   const svg = document.importNode(svg0, true); if (svg.namespaceURI !== 'http://www.w3.org/2000/svg') throw new Error('No SVG found');
   if (!svg.getAttribute('viewBox')) { svg.setAttribute('width', parseFloat(svg.getAttribute('width')) || 1000); svg.setAttribute('height', parseFloat(svg.getAttribute('height')) || 1000); } else { svg.setAttribute('width', 1000); svg.setAttribute('height', 1000); }
-  host.append(svg); document.body.append(host); const out = [], NS = svg.namespaceURI;
+  // Real size, when the file says how big it is in real units (Inkscape, Illustrator): millimetres per unit of the points returned
+  let real = 0; { const U = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6 }, w = /^\s*([\d.]+(?:e-?\d+)?)\s*(mm|cm|in|pt|pc)\s*$/i.exec(svg0.getAttribute('width') || ''), h = /^\s*([\d.]+(?:e-?\d+)?)\s*(mm|cm|in|pt|pc)\s*$/i.exec(svg0.getAttribute('height') || ''), vb = (svg0.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    if (w && h && vb.length === 4 && vb[2] > 0 && vb[3] > 0) { const mw = w[1] * U[w[2].toLowerCase()] / vb[2], mh = h[1] * U[h[2].toLowerCase()] / vb[3]; if (mw > 0 && Math.abs(mw / mh - 1) < .02) real = mw / Math.min(1000 / vb[2], 1000 / vb[3]); }
+    else if (w && h && vb.length !== 4) real = 25.4 / 96; }
+  host.append(svg); document.body.append(host); const out = [], NS = svg.namespaceURI; let elNo = 0;
   try {
     for (const el of svg.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse')) {
       if (el.closest('defs,clipPath,mask,pattern,symbol,marker')) continue;
@@ -55,6 +59,7 @@ export function readSvg(text) {
       const fillInk = cs.fill === 'none' || +cs.fillOpacity < .05 ? null : inkOf(cs.fill), sw = parseFloat(cs.strokeWidth) || 0, lineInk = cs.stroke === 'none' || !sw || +cs.strokeOpacity < .05 ? null : inkOf(cs.stroke);
       const tag = el.tagName.toLowerCase(); if (!fillInk && !lineInk) continue; if (!lineInk && (tag === 'line')) continue;
       let parts; if (tag === 'path') parts = subpaths(el.getAttribute('d') || ''); else parts = [{ el, closed: tag !== 'line' && tag !== 'polyline' }];
+      elNo++; const rule = cs.fillRule === 'evenodd' ? 'evenodd' : 'nonzero';
       for (const part of parts) {
         let p = part.el; if (!p) { p = document.createElementNS(NS, 'path'); p.setAttribute('d', part.d); svg.append(p); }
         let len = 0; try { len = p.getTotalLength(); } catch { /* not measurable */ }
@@ -62,7 +67,7 @@ export function readSvg(text) {
           const n = Math.max(2, Math.min(700, Math.ceil(len * k / 1.2))), pts = [];
           for (let i = 0; i <= n; i++) { const q = p.getPointAtLength(len * i / n); pts.push([q.x * m.a + q.y * m.c + m.e, q.x * m.b + q.y * m.d + m.f]); }
           const closed = part.closed || !!fillInk; if (closed && pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < .5) pts.pop();
-          out.push({ pts, closed, fill: !!fillInk, width: lineInk ? sw * k : 0, ink: fillInk || lineInk });
+          out.push({ pts, closed, fill: !!fillInk, width: lineInk ? sw * k : 0, ink: fillInk || lineInk, el: elNo, rule });
         }
         if (!part.el) p.remove();
       }
@@ -70,6 +75,7 @@ export function readSvg(text) {
     }
   } finally { host.remove(); }
   if (!out.length) throw new Error('Nothing to draw');
+  if (real) out.mm = real;
   return out;
 }
 
@@ -80,4 +86,41 @@ export function thin(pts, tol) {
     for (let i = a + 1; i < b; i++) { const d = L < 1e-8 ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay) : Math.abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / L; if (d > bd) { bd = d; best = i; } }
     if (best > 0) { keep[best] = 1; stack.push([a, best], [best, b]); } }
   return [...keep.keys()].filter(i => keep[i]);
+}
+
+// ---- compound shapes: a filled path made of several outlines, some of them holes (a letter O, a traced picture)
+const area = R => { let a = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) a += (R[j][0] - R[i][0]) * (R[j][1] + R[i][1]); return a / 2; };
+const within = (p, R) => { let k = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > p[1]) !== (R[j][1] > p[1]) && p[0] < (R[j][0] - R[i][0]) * (p[1] - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) k = !k; return k; };
+// A point of ring A that is not on ring B's edge, to ask "is A inside B" without a tie
+const probe = (A, B) => { for (const p of A) { let on = false; for (let i = 0, j = B.length - 1; i < B.length && !on; j = i++) { const ex = B[j][0] - B[i][0], ey = B[j][1] - B[i][1], t = Math.max(0, Math.min(1, ((p[0] - B[i][0]) * ex + (p[1] - B[i][1]) * ey) / (ex * ex + ey * ey || 1))); on = Math.hypot(p[0] - B[i][0] - ex * t, p[1] - B[i][1] - ey * t) < 1e-7; } if (!on) return p; } return A[0]; };
+
+// rings: [{ pts: [[x, y], ...] }] all from one filled path. Returns [{ outer: ringIndex, holes: [ringIndex, ...] }], following the
+// path's fill rule, and leaves out outlines that change nothing (a shape wholly inside an already filled one).
+export function nest(rings, rule) {
+  const n = rings.length, sign = rings.map(r => Math.sign(area(r.pts)) || 1), size = rings.map(r => Math.abs(area(r.pts)));
+  const inside = rings.map((a, i) => rings.map((b, j) => i !== j && size[j] > size[i] && within(probe(a.pts, b.pts), b.pts)));
+  const kind = rings.map((_, i) => {
+    const C = []; for (let j = 0; j < n; j++) if (inside[i][j]) C.push(j);
+    if (rule === 'evenodd') return C.length % 2 ? 'hole' : 'outer';
+    const out = C.reduce((s, j) => s + sign[j], 0), inn = out + sign[i]; return !out && inn ? 'outer' : out && !inn ? 'hole' : 'none';
+  });
+  const res = new Map(); rings.forEach((_, i) => { if (kind[i] === 'outer') res.set(i, { outer: i, holes: [] }); });
+  rings.forEach((_, i) => {
+    if (kind[i] !== 'hole') return; let best = -1; for (let j = 0; j < n; j++) if (inside[i][j] && kind[j] !== 'none' && (best < 0 || size[j] < size[best])) best = j;
+    if (best >= 0 && res.has(best)) res.get(best).holes.push(i);
+  });
+  return [...res.values()];
+}
+// One outline that runs round the outside, and out to each hole and back along the same short cut. Filled even-odd, the
+// cuts cancel and the holes stay open. The nearest hole is joined first, so a cut never crosses another hole.
+// Points are [x, y, ...anything]; the two ends of every cut come back flagged in the Set `cuts` (by index in the result).
+export function bridge(outer, holes) {
+  let ring = outer.map(p => ({ p })); const left = holes.map(h => h.slice());
+  while (left.length) {
+    let bd = Infinity, bh = 0, bi = 0, bj = 0;
+    left.forEach((H, h) => { for (let j = 0; j < H.length; j++) { const x = H[j][0], y = H[j][1]; for (let i = 0; i < ring.length; i++) { const dx = ring[i].p[0] - x, dy = ring[i].p[1] - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; bh = h; bi = i; bj = j; } } } });
+    const H = left.splice(bh, 1)[0], loop = []; for (let k = 0; k <= H.length; k++) loop.push({ p: H[(bj + k) % H.length], cut: k === 0 || k === H.length });
+    ring = [...ring.slice(0, bi), { p: ring[bi].p, cut: true }, ...loop, { p: ring[bi].p, cut: true }, ...ring.slice(bi + 1)];
+  }
+  const cuts = new Set(); ring.forEach((r, i) => { if (r.cut) cuts.add(i); }); return { pts: ring.map(r => r.p), cuts };
 }

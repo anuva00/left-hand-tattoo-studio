@@ -91,10 +91,15 @@ const FS_LINE = `precision highp float;
 in vec3 vP; flat in vec3 vA; flat in vec3 vB; flat in vec2 vR; uniform float grow,aa; uniform vec4 ink; out vec4 o;
 void main(){ vec3 d=vB-vA; float t=clamp(dot(vP-vA,d)/max(dot(d,d),1e-9),0.,1.);
  float e=distance(vP,vA+d*t)-mix(vR.x,vR.y,t)-grow, c=clamp(.5-e/aa,0.,1.); if(c<=0.) discard; o=ink*c; }`;
-const FS_FILL = `precision highp float;
-in vec2 vL; uniform vec2 poly[96]; uniform int count; uniform float grow,aa; uniform vec4 ink; out vec4 o;
-void main(){ float d=1e9,s=1.; for(int i=0,j=count-1;i<count;j=i,i++){ vec2 e=poly[j]-poly[i],w=vL-poly[i],b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-9),0.,1.);
-  d=min(d,dot(b,b)); bvec3 k=bvec3(vL.y>=poly[i].y,vL.y<poly[j].y,e.x*w.y>e.y*w.x); if(all(k)||all(not(k))) s=-s; }
+// The outline of a filled shape is handed over as a texture (one point per texel, POLY_W to a row), so it can have as
+// many points as the artwork needs. Even-odd counting, so an outline that runs out to a hole and back cuts that hole.
+// z = 1 marks an edge that is such a cut (walked once each way): it is counted but is not an edge of the shape, so no soft rim there.
+const POLY_W = 1024, POLY_MAX = 8192;
+const FS_FILL = `precision highp float; precision highp sampler2D;
+in vec2 vL; uniform sampler2D poly; uniform int count; uniform float grow,aa; uniform vec4 ink; out vec4 o;
+vec3 at(int i){ return texelFetch(poly,ivec2(i%${POLY_W},i/${POLY_W}),0).xyz; }
+void main(){ float d=1e9,s=1.; vec2 pj=at(count-1).xy; for(int i=0;i<count;i++){ vec3 t=at(i); vec2 pi=t.xy,e=pj-pi,w=vL-pi,b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-9),0.,1.);
+  if(t.z<.5) d=min(d,dot(b,b)); bvec3 k=bvec3(vL.y>=pi.y,vL.y<pj.y,e.x*w.y>e.y*w.x); if(all(k)||all(not(k))) s=-s; pj=pi; }
  float c=clamp(.5-(s*sqrt(d)-grow)/aa,0.,1.); if(c<=0.) discard; o=ink*c; }`;
 const INKV = { black: [1, 0, 0, 0], grey: [.42, 0, 0, 0], red: [0, 1, 0, 0], blue: [0, 0, 1, 0] };
 
@@ -146,13 +151,17 @@ export class InkLayer {
       const c = new THREE.Vector3(), n = new THREE.Vector3(); path.forEach(q => { c.add(q.p); n.add(q.n); }); c.multiplyScalar(1 / path.length); n.normalize();
       const x = new THREE.Vector3().crossVectors(Math.abs(n.y) < .9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0), n).normalize(), y = new THREE.Vector3().crossVectors(n, x);
       const one = path.every(q => q.isl === path[0].isl), xy = q => one ? new THREE.Vector2(q.u, q.v) : new THREE.Vector2(q.p.clone().sub(c).dot(x), q.p.clone().sub(c).dot(y));
-      let P = path; if (P.length > 96) P = Array.from({ length: 96 }, (_, i) => path[Math.floor(i * path.length / 96)]);
-      const poly = P.map(xy), rad = Math.max(...path.map(q => q.p.distanceTo(c))) + st.gap + .1, tl = [];
-      while (poly.length < 96) poly.push(new THREE.Vector2());
-      fu = { poly: { value: poly }, count: { value: P.length } };
+      let P = path; if (P.length > POLY_MAX) P = Array.from({ length: POLY_MAX }, (_, i) => path[Math.floor(i * path.length / POLY_MAX)]);
+      const poly = P.map(xy), rad = path.reduce((m, q) => Math.max(m, q.p.distanceTo(c)), 0) + st.gap + .1, tl = [];
+      const rows = Math.ceil(P.length / POLY_W), data = new Float32Array(POLY_W * rows * 4); poly.forEach((v, i) => { data[i * 4] = v.x; data[i * 4 + 1] = v.y; });
+      { const N = st.nodes, m = N.length, key = (a, b) => [a.p.x, a.p.y, a.p.z, b.p.x, b.p.y, b.p.z].map(v => Math.round(v * 2e4)).join(), seen = new Set(), cut = new Set();
+        for (let i = 0; i < m; i++) seen.add(key(N[i], N[(i + 1) % m])); for (let i = 0; i < m; i++) if (seen.has(key(N[(i + 1) % m], N[i]))) cut.add(i);
+        if (cut.size && P === path) P.forEach((q, i) => { const prev = P[(i + P.length - 1) % P.length]; if (cut.has(q.f > 0 ? q.k : prev.k)) data[i * 4 + 2] = 1; }); }
+      const tex = new THREE.DataTexture(data, POLY_W, rows, THREE.RGBAFormat, THREE.FloatType); tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+      fu = { poly: { value: tex }, count: { value: P.length } };
       surf.near(c, rad, n, -.2, t => { if (!one || surf.isl[surf.index[t * 3]] === path[0].isl) tl.push([t, 0]); });
       fill = this.geometry(tl, (D, o, _, px, py, pz, u, v) => { if (one) { D[o + 6] = u; D[o + 7] = v; } else { mid.set(px, py, pz).sub(c); D[o + 6] = mid.dot(x); D[o + 7] = mid.dot(y); } });
-      path.poly = P.map(xy).map(v => [v.x, v.y]); path.inside = q => {
+      path.poly = poly.map(v => [v.x, v.y]); path.inside = q => {
         let w; if (one) { if (q.isl !== path[0].isl) return false; w = [q.u, q.v]; } else { if (q.p.distanceTo(c) > rad || q.n.dot(n) < -.2) return false; const v = q.p.clone().sub(c); w = [v.dot(x), v.dot(y)]; }
         let k = false; const G = path.poly; for (let i = 0, j = G.length - 1; i < G.length; j = i++) if ((G[i][1] > w[1]) !== (G[j][1] > w[1]) && w[0] < (G[j][0] - G[i][0]) * (w[1] - G[i][1]) / (G[j][1] - G[i][1]) + G[i][0]) k = !k; return k;
       };
@@ -162,7 +171,7 @@ export class InkLayer {
     if (fill) add(fill, FS_FILL, false, fu); add(line, FS_LINE, false);
     this.items.set(st.id, { grp, path }); return path;
   }
-  drop(id) { const e = this.items.get(id); if (e) { e.grp.forEach(m => { m.geometry.dispose(); m.material.dispose(); }); this.items.delete(id); } }
+  drop(id) { const e = this.items.get(id); if (e) { e.grp.forEach(m => { m.geometry.dispose(); m.material.uniforms.poly?.value.dispose(); m.material.dispose(); }); this.items.delete(id); } }
   path(st) { return (this.items.get(st.id) || { path: this.build(st) }).path; }
   sync(strokes) {
     const keep = new Set(strokes.map(s => s.id)); for (const id of [...this.items.keys()]) if (!keep.has(id)) this.drop(id);

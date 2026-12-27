@@ -5,8 +5,9 @@ import { makePanel } from './tree.js';
 import { makeDisk } from './disk.js';
 import { makeNas, onNas } from './nas.js';
 import { makeCube } from './cube.js';
-import { readSvg, findSvg, thin } from './svg.js';
+import { readSvg, findSvg, thin, nest, bridge } from './svg.js';
 import { makePad } from './pad.js';
+import { makeRefs } from './ref.js';
 import { SkinView } from './skin.js';
 import { starter } from './starter.js';
 
@@ -113,7 +114,7 @@ function layout() {
   else { const a = Math.round((W - g) * ui.split); L = { x: 0, y: 0, w: a, h: H }; R = { x: a + g, y: 0, w: W - a - g, h: H }; Object.assign(s.style, { top: 0, bottom: 0, left: a + 'px', width: g + 'px', cursor: 'col-resize' }); }
   s.className = stacked ? 'row' : 'col';
   const put = (e, st) => { e.style.cssText = ''; Object.assign(e.style, st); }, px = n => n + 'px';
-  put($('hudL'), { left: px(L.x + 10), top: px(L.y + 10), maxWidth: px(L.w - 20) }); put($('cube'), { left: px(R.x + R.w - 104), top: px(R.y + 8) }); put($('zoneKey'), { left: px(L.x + 10), bottom: px(H - L.y - L.h + 10) }); put($('hudS'), { left: px(R.x + 10), bottom: px(H - R.y - R.h + 10), maxWidth: px(R.w - 20) });
+  put($('hudL'), { left: px(L.x + 10), top: px(L.y + 10), maxWidth: px(L.w - 20) }); put($('refPanel'), { left: px(Math.max(L.x + 10, L.x + L.w - 290)), top: px(L.y + 10), maxHeight: px(Math.max(120, L.h - 76)) }); put($('cube'), { left: px(R.x + R.w - 104), top: px(R.y + 8) }); put($('zoneKey'), { left: px(L.x + 10), bottom: px(H - L.y - L.h + 10) }); put($('hudS'), { left: px(R.x + 10), bottom: px(H - R.y - R.h + 10), maxWidth: px(R.w - 20) });
   for (const c of [gl, over]) { const w = Math.round(W * dpr), h = Math.round(H * dpr); if (c === gl) { if (view) view.r.setSize(w, h, false); } else { c.width = w; c.height = h; } }
   if (view) { const k = Math.min(1, Math.sqrt(3.6e6 / (R.w * R.h * dpr * dpr))); view.resize(Math.max(2, Math.round(R.w * dpr * k)), Math.max(2, Math.round(R.h * dpr * k))); }
   wake();
@@ -148,7 +149,7 @@ function wake(m) { dirty = true; if (m) moving = performance.now(); if (!raf) ra
 function frame() {
   raf = 0; if (!ready || !dirty) return; dirty = false; const t0 = performance.now(), busy = t0 - moving < 160;
   if (inkDirty) { ink.sync(draft ? [...strokes, draft] : strokes); ink.paint(draft ? [...strokes, draft] : strokes); inkDirty = false; }
-  placeCam(); cube.set(cam.matrixWorld.elements); const s = flatScale(), m = new THREE.Matrix4().set(2 * s / L.w, 0, 0, -flat.x * 2 * s / L.w, 0, 2 * s / L.h, 0, -flat.y * 2 * s / L.h, 0, 0, 1, 0, 0, 0, 0, 1);
+  placeCam(); cube.set(cam.matrixWorld.elements); refs.place(); const s = flatScale(), m = new THREE.Matrix4().set(2 * s / L.w, 0, 0, -flat.x * 2 * s / L.w, 0, 2 * s / L.h, 0, -flat.y * 2 * s / L.h, 0, 0, 1, 0, 0, 0, 0, 1);
   view.r.setScissorTest(false); view.r.setRenderTarget(null); view.r.setClearColor(0x1d1a1d, 1); view.r.clear();
   view.draw2d(m, glRect(L), 0xe6dfd6); view.draw3d(cam, glRect(R), busy ? fast : 1); view.r.setScissorTest(false);
   overlay();
@@ -222,7 +223,48 @@ function carryFlat(items, c0, c1, turn, k) {
   }));
   return 'done';
 }
+// "Straight in 3D view" (optional, off by default). The ordinary way keeps a drawing rigid on the flat sheet, so on a
+// curved part of the hand it wraps with the skin and can look bent from where you stand. With this on, a drawing moved,
+// turned or resized in the 3D view is kept rigid in the picture you are looking at instead: every point is carried across
+// the screen and dropped onto the skin under it, like a projected slide. The flat side then shows the compensated shape,
+// which is what the stencil needs. Nothing is stored about it: it is ordinary geometry, so undo and files work as always.
+// to(x, y) maps a point's place on screen (css px) at the start of the drag to where it should be now.
+// Two points cannot follow curved skin, so long stretches get extra points first (on the line as it is, so nothing moves).
+function addPoints(st, step = .45) {
+  const P = ink.path(st), N = st.nodes, m = N.length, segs = st.closed && m > 2 ? m : m - 1; if (m < 2) return false; const out = []; let added = 0;
+  for (let i = 0; i < m; i++) {
+    out.push(N[i]); if (i >= segs) continue;
+    const pts = P.filter(q => q.k === i && q.f > 0), end = N[(i + 1) % m]; let len = 0, prev = N[i].p; for (const q of pts) { len += q.p.distanceTo(prev); prev = q.p; } len += end.p.distanceTo(prev);
+    const k = Math.min(24, Math.ceil(len / step)); if (k < 2 || !pts.length) continue;
+    delete N[i].ho; delete end.hi; let last = -1;
+    for (let j = 1; j < k; j++) { let b = 0; pts.forEach((q, x) => { if (Math.abs(q.f - j / k) < Math.abs(pts[b].f - j / k)) b = x; }); if (b <= last) continue; last = b; const q = pts[b]; out.push({ p: q.p.clone(), n: q.n.clone(), w: q.w ?? 1, c: false }); added++; }
+  }
+  if (!added) return false; st.nodes = out; ink.build(st); return true;
+}
+function carryView(items, to) {
+  if (!items.dense) { for (const it of items) if (addPoints(it.s)) it.from = it.s.nodes.map(cloneNode); items.dense = true; }
+  const land = [];
+  for (const s of items) { const l = []; land.push(l); for (const o of s.from) { const a = o.sc || (o.sc = toSolid(o.p)), [x, y] = to(a[0], a[1]), q = pick(x, y, 'R'); if (!q) { say('It stops where the hand ends in this view. Turn the hand to carry it further round.'); return false; } l.push(q); } }
+  items.forEach((s, i) => s.s.nodes.forEach((n, j) => { const o = s.from[j], q = land[i][j]; setNode(n, q); if (o.ho || o.hi) { const Q = new THREE.Quaternion().setFromUnitVectors(o.n, q.n); for (const h of ['ho', 'hi']) if (o[h]) n[h] = o[h].clone().applyQuaternion(Q); } }));
+  return true;
+}
+// One click: lay the chosen drawings out again from their flat-sheet shape so that they look undistorted from the present view.
+function straighten() {
+  if (!chosen().length) { say('Choose a drawing first.'); return; } endPen(); for (const s of chosen()) addPoints(s); const items = grab();
+  const c = centre(); if (!c || !seen(c)) { say('Turn the hand so the drawing faces you, then try again.'); return; }
+  // The flat-sheet shape is the true shape. Find the turn, size and place that put it closest to where the drawing shows
+  // on screen now (least squares), mirrored or not, then drop that undistorted picture back onto the skin.
+  const Z = [], W = []; for (const s of items) for (const o of s.from) { const q = surf.closest(o.p, o.n); if (q.isl !== c.isl) { say('This works on a drawing that sits on one side of the flat sheet (back or palm).'); return; } Z.push([q.u, q.v]); W.push(toSolid(o.p)); }
+  const m = Z.length, zm = [0, 0], wm = [0, 0]; for (let i = 0; i < m; i++) { zm[0] += Z[i][0] / m; zm[1] += Z[i][1] / m; wm[0] += W[i][0] / m; wm[1] += W[i][1] / m; }
+  let best = null; for (const fl of [1, -1]) { let ar = 0, ai = 0, zz = 0; for (let i = 0; i < m; i++) { const x = Z[i][0] - zm[0], y = (Z[i][1] - zm[1]) * fl, u = W[i][0] - wm[0], v = W[i][1] - wm[1]; ar += x * u + y * v; ai += x * v - y * u; zz += x * x + y * y; } if (zz < 1e-9) { say('That is too small to straighten.'); return; } ar /= zz; ai /= zz;
+    let err = 0; for (let i = 0; i < m; i++) { const x = Z[i][0] - zm[0], y = (Z[i][1] - zm[1]) * fl; err += Math.hypot(wm[0] + ar * x - ai * y - W[i][0], wm[1] + ai * x + ar * y - W[i][1]); } if (!best || err < best.err) best = { fl, ar, ai, err }; }
+  const land = [];
+  for (let i = 0, n = 0; i < items.length; i++) { const l = []; land.push(l); for (let j = 0; j < items[i].from.length; j++, n++) { const x = Z[n][0] - zm[0], y = (Z[n][1] - zm[1]) * best.fl, t = pick(wm[0] + best.ar * x - best.ai * y, wm[1] + best.ai * x + best.ar * y, 'R'); if (!t) { say('Part of it would fall off the hand in this view. Make it smaller or turn the hand.'); return; } l.push(t); } }
+  items.forEach((s, i) => s.s.nodes.forEach((n, j) => { const o = s.from[j], q = land[i][j]; setNode(n, q); if (o.ho || o.hi) { const Q = new THREE.Quaternion().setFromUnitVectors(o.n, q.n); for (const h of ['ho', 'hi']) if (o[h]) n[h] = o[h].clone().applyQuaternion(Q); } }));
+  touch(items.map(i => i.s)); commit(); say('Laid out straight for this view. The flat side shows the shape the stencil needs. Undo puts it back.', 4200);
+}
 function slide(items, a, b, side) {
+  if (ui.decal && side === 'R') { const p = toSolid(a.p), q = toSolid(b.p); carryView(items, (x, y) => [x + q[0] - p[0], y + q[1] - p[1]]); return; }
   const r = carryFlat(items, a, b, 0, 1); if (r !== 'no') return;
   const Q = new THREE.Quaternion().setFromUnitVectors(a.n, b.n); carry(items, a.p, b.p, Q, 1);
 }
@@ -294,6 +336,7 @@ over.addEventListener('pointerdown', e => {
   if (isTouch && penState.seen && fingers.size === 1 && !drag) { drag = { kind: 'cam', side, spin: side === 'R', x, y, touch: true, view: viewNow() }; wake(); return; }
   if (e.pointerType === 'touch' && fingers.size === 2) { const view = drag?.view || viewNow(); if (drag?.touch) drag = null; cancel(); const [a, b] = [...fingers.values()]; pinch = { side, d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, view }; return; }
   if (drag) return;
+  if (side === 'L' && !isTouch && !navKey && !space && !(isPen && (e.button === 5 || e.buttons & 32)) && refs.grab(e, x, y)) return;      // reference photos being adjusted take the press; they are never part of the design
   const q = pick(x, y, side), add = e.ctrlKey || e.metaKey;
   if (isPen && (e.button === 5 || e.buttons & 32)) { if (q) { drag = { kind: 'erase', side }; eraseAt(q); } return; }      // the eraser end of the pen rubs out, whatever tool is on
   // Navigation as in Autodesk Inventor: middle drag pans, Shift + middle orbits, Ctrl + middle zooms; hold F2 / F3 / F4
@@ -337,7 +380,7 @@ over.addEventListener('pointermove', e => {
   if (!drag) { const s = pane(x, y); mark(s && pick(x, y, s), s); over.style.cursor = !hover ? 'grab' : tool === 'move' ? 'default' : 'crosshair'; wake(); return; }
   const d = drag, within = pane(x, y) === d.side; if (d.x0 !== undefined && Math.hypot(x - d.x0, y - d.y0) > (e.pointerType === 'mouse' ? 3 : 7)) d.moved = true;   // a pen tip slips a little on glass
   if (d.kind === 'cam') { if (d.zoom) zoomAt(d.side, d.x0, d.y0, Math.exp((d.y - y) * .008)); else if (d.spin === 'roll') { const cx = R.x + R.w / 2, cy = R.y + R.h / 2; let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx); a = Math.atan2(Math.sin(a), Math.cos(a)); panBy('R', a, 0, 'roll'); } else panBy(d.side, x - d.x, y - d.y, d.spin); d.x = x; d.y = y; hover = null; return; }
-  if (d.kind === 'spin') { const c = d.g.c, a = Math.atan2(y - c[1], x - c[0]), r = Math.hypot(x - c[0], y - c[1]); d.now = a; let k = clamp(r / d.r0, .08, 8); if (Math.abs(k - 1) < .04) k = 1; let t = a - d.a0; if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12; if (carryFlat(d.items, d.g.q, d.g.q, -t, k) === 'no') { const Q = new THREE.Quaternion().setFromAxisAngle(d.g.q.n, -t); carry(d.items, d.g.q.p, d.g.q.p, Q, k); } touch(d.items.map(i => i.s)); return; }
+  if (d.kind === 'spin') { const c = d.g.c, a = Math.atan2(y - c[1], x - c[0]), r = Math.hypot(x - c[0], y - c[1]); d.now = a; let k = clamp(r / d.r0, .08, 8); if (Math.abs(k - 1) < .04) k = 1; let t = a - d.a0; if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12; if (ui.decal && d.side === 'R') { const cs = Math.cos(t) * k, sn = Math.sin(t) * k; carryView(d.items, (px, py) => [c[0] + (px - c[0]) * cs - (py - c[1]) * sn, c[1] + (px - c[0]) * sn + (py - c[1]) * cs]); } else if (carryFlat(d.items, d.g.q, d.g.q, -t, k) === 'no') { const Q = new THREE.Quaternion().setFromAxisAngle(d.g.q.n, -t); carry(d.items, d.g.q.p, d.g.q.p, Q, k); } touch(d.items.map(i => i.s)); return; }
   const list = d.kind === 'draw' && e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of list.length ? list : [e]) {
     const [px, py] = spot(ev), q = within ? pick(px, py, d.side) : null; if (!q) continue; mark(q, d.side);
@@ -389,7 +432,7 @@ const HINTS = {
 function setTool(t) { if (tool === 'pen' && t !== 'pen') endPen(); tool = t; if (t !== 'move' && picked.size) { picked.clear(); reflow(); } document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t)); $('hint').textContent = HINTS[t]; const br = t === 'push' || t === 'erase'; $('setBrush').hidden = !br; $('setSmooth').hidden = t !== 'draw'; buttons(); wake(); }
 function buttons() {
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; $('selActs').hidden = !picked.size; const s = chosen()[0] || style, k = mm();
-  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('press').checked = !!ui.press; $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; $('padBtn').setAttribute('aria-pressed', !!ui.pad); $('pad').hidden = !ui.pad; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
+  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('press').checked = !!ui.press; $('decal').checked = !!ui.decal; $('straight').disabled = !picked.size; $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; $('padBtn').setAttribute('aria-pressed', !!ui.pad); $('pad').hidden = !ui.pad; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
   $('width').value = s.width * 10; $('oWidth').textContent = (s.width * k).toFixed(1) + ' mm'; $('taper').value = s.taper; $('oTaper').textContent = Math.round(s.taper * 100) + '%'; $('gap').value = s.gap * 10; $('oGap').textContent = s.gap ? (s.gap * k).toFixed(1) + ' mm' : 'Off';
   $('smooth').value = ui.smooth; $('oSmooth').textContent = Math.round(ui.smooth * 100) + '%'; $('brush').value = ui.brush * 10; $('oBrush').textContent = Math.round(ui.brush * 2 * k) + ' mm';
   $('closed').setAttribute('aria-pressed', s.closed); $('fill').setAttribute('aria-pressed', s.fill); document.querySelectorAll('#inks button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ink === s.ink)); document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.look === ui.look)); $('paper').setAttribute('aria-pressed', !!ui.paper); $('tone').value = ui.tone; $('light').value = ui.light;
@@ -477,26 +520,41 @@ function addSvg(text) {
 // outlines in flat pixel units (y down) become ordinary lines on the skin, in a new selected group
 function place(shapes, name, none) {
   endPen(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const s of shapes) for (const [x, y] of s.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  // lands where the pointer is on the flat side, otherwise in the middle of the back of the hand, about 6 cm across
-  const at = hover?.q && Number.isFinite(hover.q.u) ? hover.q : { u: 10.95, v: 15.3 }, k = 6 / mm() * 10 / Math.max(x1 - x0, y1 - y0, 1e-6), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, made = []; let lost = 0;
-  for (const s of shapes) {
-    const P = s.pts.map(([x, y]) => [at.u + (x - cx) * k, at.v - (y - cy) * k]), idx = thin(P, .012), nodes = [];
-    idx.forEach((i, j) => {
-      const q = surf.fromUv(P[i][0], P[i][1]); if (!q) { lost++; return; }
-      const a = P[idx[j - 1] ?? (s.closed ? idx[idx.length - 1] : i)], b = P[idx[j + 1] ?? (s.closed ? idx[0] : i)], t1 = Math.atan2(P[i][1] - a[1], P[i][0] - a[0]), t2 = Math.atan2(b[1] - P[i][1], b[0] - P[i][0]);
-      const turn = a === P[i] || b === P[i] ? 0 : Math.abs(Math.atan2(Math.sin(t2 - t1), Math.cos(t2 - t1)));
-      nodes.push({ p: q.p.clone(), n: q.n.clone(), w: s.w ? s.w[i] : 1, c: turn > .6 });
+  // lands where the pointer is on the flat side, otherwise in the middle of the back of the hand: at its real size when
+  // the file gives one (and it is a sensible size for a hand), otherwise about 6 cm across
+  const big = Math.max(x1 - x0, y1 - y0, 1e-6), realMm = shapes.mm ? big * shapes.mm : 0, real = realMm >= 3 && realMm <= 200;
+  const at = hover?.q && Number.isFinite(hover.q.u) ? hover.q : { u: 10.95, v: 15.3 }, k = real ? shapes.mm / mm() : 6 / mm() * 10 / big, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, made = []; let lost = 0, holes = 0;
+  // every outline, scaled onto the sheet and thinned: points are [u, v, width factor]
+  const rings = shapes.map(s => { const P = s.pts.map(([x, y]) => [at.u + (x - cx) * k, at.v - (y - cy) * k]); return { s, pts: thin(P, real ? .006 : .012).map(i => [P[i][0], P[i][1], s.w ? s.w[i] : 1]) }; });
+  // a filled path made of several outlines becomes one shape per outside edge, with its holes cut into it
+  const todo = [], byEl = new Map(); rings.forEach((r, i) => { r.at = i; if (r.s.fill && r.s.el && r.pts.length > 2) { if (!byEl.has(r.s.el)) byEl.set(r.s.el, []); byEl.get(r.s.el).push(r); } else todo.push({ s: r.s, pts: r.pts, cuts: new Set(), at: i }); });
+  for (const G of byEl.values()) {
+    if (G.length === 1) { todo.push({ s: G[0].s, pts: G[0].pts, cuts: new Set(), at: G[0].at }); continue; }
+    for (const g of nest(G, G[0].s.rule)) { holes += g.holes.length; todo.push({ s: G[g.outer].s, ...bridge(G[g.outer].pts, g.holes.map(h => G[h].pts)), at: G[g.outer].at }); }
+  }
+  todo.sort((a, b) => a.at - b.at);                  // the file's own stacking order
+  for (const { s, pts: P, cuts } of todo) {
+    const nodes = [], N = P.length;
+    P.forEach((pt, i) => {
+      const q = surf.fromUv(pt[0], pt[1]); if (!q) { lost++; return; }
+      const a = P[i - 1] ?? (s.closed ? P[N - 1] : pt), b = P[i + 1] ?? (s.closed ? P[0] : pt), t1 = Math.atan2(pt[1] - a[1], pt[0] - a[0]), t2 = Math.atan2(b[1] - pt[1], b[0] - pt[0]);
+      const turn = a === pt || b === pt ? 0 : Math.abs(Math.atan2(Math.sin(t2 - t1), Math.cos(t2 - t1)));
+      nodes.push({ p: q.p.clone(), n: q.n.clone(), w: pt[2], c: turn > .6 || cuts.has(i) });
     });
     if (nodes.length < 2 || (s.fill && nodes.length < 3)) continue;
-    made.push(makeStroke(nodes, { width: s.fill ? .04 : s.cm || clamp(s.width * k, .03, 1.2), taper: 0, gap: 0, ink: INKS.includes(s.ink) ? s.ink : 'black', closed: s.closed && nodes.length > 2, fill: s.fill }));
+    made.push(makeStroke(nodes, { width: s.fill ? (real ? .02 : .04) : s.cm || clamp(s.width * k, .03, 1.2), taper: 0, gap: 0, ink: INKS.includes(s.ink) ? s.ink : 'black', closed: s.closed && nodes.length > 2, fill: s.fill }));
   }
   if (!made.length) { say(none); return false; }
   const g = makeGroup(name, made); g.open = made.length <= 12; (home || root).kids.push(g); setTool('move'); picked = new Set([g.id]); reflow(); commit();
-  say(`Added ${made.length} ${made.length === 1 ? 'line' : 'lines'} as the group "${name}". Drag to place it; the violet handle turns and resizes.` + (lost ? ' Parts that fell off the skin were trimmed.' : ''), 6000); return true;
+  say(`Added ${made.length} ${made.length === 1 ? 'shape' : 'shapes'} as the group "${name}"` + (holes ? `, with ${holes} ${holes === 1 ? 'hole' : 'holes'} kept open` : '') + (real ? `, at its real size (${+(shapes.mm * (x1 - x0)).toFixed(1)} × ${+(shapes.mm * (y1 - y0)).toFixed(1)} mm)` : '') + '. Drag to place it; the violet handle turns and resizes.' + (lost ? ' Parts that fell off the skin were trimmed.' : ''), 7000); return true;
 }
 
 // ---------- scratchpad
+// Reference photos for tracing. Kept apart from the design on purpose: not in design(), store(), undo or any export.
+const refs = makeRefs({ layer: $('refs'), panel: $('refPanel'), button: $('refBtn'), say, redraw: () => wake(), view: () => ({ x: L.x, y: L.y, w: L.w, h: L.h, s: flatScale(), fx: flat.x, fy: flat.y }) });
 const pad = makePad($('padArea'), { pressure: () => !!ui.press, onChange: () => { stamp = Date.now(); pristine = false; store(); toDisk(); } });
+$('decal').onchange = () => { ui.decal = $('decal').checked ? 1 : 0; store(); if (ui.decal) say('On: in the 3D view, moving, turning and resizing keep the drawing straight as you see it. The flat side shows the compensated shape. The flat side itself works as before.', 5200); };
+$('straight').onclick = straighten;
 $('padBtn').onclick = () => { ui.pad = ui.pad ? 0 : 1; buttons(); store(); };
 $('padUndo').onclick = () => pad.undo(); $('padClear').onclick = () => pad.clear();
 $('padSend').onclick = () => {
@@ -571,12 +629,12 @@ async function start() {
   cube = makeCube($('cube'), { go, turn: (dx, dy) => panBy('R', dx * 1.4, dy * 1.4, true) });
   if (old && Array.isArray(old.strokes)) { try { root.kids = unpack(old.strokes); pad.set(old.pad); stamp = old.t || 0; pristine = false; for (const [k, v] of Object.entries(old.ui || {})) if (k in ui && Number.isFinite(v)) ui[k] = v; for (const k in style) if (old.style && typeof old.style[k] === typeof style[k]) style[k] = old.style[k]; if (!INKS.includes(style.ink)) style.ink = 'black'; } catch { root.kids = starter(surf); pristine = true; } } else { root.kids = starter(surf); if (innerWidth < 700) ui.tree = 0; }
   ui.look = [0, 1, 2, 4].includes(ui.look) ? ui.look : 1; ui.hand = clamp(Math.round(ui.hand) || 190, 140, 240); reflow();
-  saved = snap(); setTool('draw'); looks(); ready = true; layout(); new ResizeObserver(layout).observe(stage); tick(); await new Promise(o => requestAnimationFrame(() => requestAnimationFrame(o))); $('load').hidden = true;
+  saved = snap(); setTool('draw'); looks(); ready = true; refs.start(); layout(); new ResizeObserver(layout).observe(stage); tick(); await new Promise(o => requestAnimationFrame(() => requestAnimationFrame(o))); $('load').hidden = true;
   disk = await onNas() ? makeNas({
     onState: diskState, current: design, stamp: () => stamp, blank: () => pristine, tell: t => say(t, 9000),
     idle: () => !drag && !pen && !draft && !pinch && !document.activeElement?.matches('#tree input, input[type=range]:active'),
     adopt: text => { try { const o = JSON.parse(text); if (!Array.isArray(o.tree) && !Array.isArray(o.strokes)) return false; adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp || Date.now(); pristine = false; store(); buttons(); return true; } catch { return false; } }
   }) : makeDisk({ onState: diskState, onConnect: diskConnect }); disk.start();
-  window.__studio = { get strokes() { return strokes; }, get sel() { return sel; }, get root() { return root; }, get picked() { return picked; }, get home() { return home; }, get disk() { return disk; }, pad, pickNodes, group, ungroup, newGroup, moveNodes, treeAct, renameNode, design, adoptDesign, order, remove, inkPng, go, buttons, addSvg, handles, orbit, flat, ui, style, view, ink, surf, wake, toFlat, toSolid, setTool, cam, looks, render: () => { dirty = true; cancelAnimationFrame(raf); raf = 0; frame(); } };
+  window.__studio = { get strokes() { return strokes; }, get sel() { return sel; }, get root() { return root; }, get picked() { return picked; }, get home() { return home; }, get disk() { return disk; }, pad, refs, straighten, addPoints, pick, centre, chosen, pickNodes, group, ungroup, newGroup, moveNodes, treeAct, renameNode, design, adoptDesign, order, remove, inkPng, go, buttons, addSvg, handles, orbit, flat, ui, style, view, ink, surf, wake, toFlat, toSolid, setTool, cam, looks, render: () => { dirty = true; cancelAnimationFrame(raf); raf = 0; frame(); } };
 }
 start().catch(e => { console.error(e); $('load').innerHTML = '<b>The 3D hand could not start</b>'; const p = document.createElement('p'); p.style.cssText = 'font-size:16px;max-width:36ch;text-align:center;margin:0'; p.textContent = 'This page needs WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari with graphics acceleration on.'; $('load').append(p); });
