@@ -32,7 +32,9 @@ In `data/` next to `compose.yaml`:
 
 - `Left hand tattoo.json` is the live design.
 - `Snapshots/YYYY-MM-DD.json` is the last state of each day worked on.
-- `Snapshots/Before ... .json` is a design that was replaced by a newer one from another computer or tab.
+- `Snapshots/Before ... .json` and `Snapshots/Other copy ... .json` appear only when two computers changed the design without seeing each other's changes. The newest edit is used and the other version is kept here.
+
+The NAS copy is the real one. Every computer that opens the page shows it, and pages left open pick up changes from other computers within a few seconds. If the NAS is off, changes stay in that browser and are sent when it is back.
 
 Click the "Saved" button in the studio to open a snapshot. Back up the `data` folder to back up everything.
 

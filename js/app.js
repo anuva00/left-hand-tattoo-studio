@@ -490,8 +490,8 @@ function diskState(d) {
     unsupported: ['Saved in this browser only', navigator.brave ? 'Brave has folder saving switched off. Open brave://flags/#file-system-access-api, set it to Enabled, relaunch, then reopen this page. Your design is still kept in this browser.' : 'Saving to a folder needs Chrome, Edge or Brave. Your design is still kept in this browser.'],
     none: ['Autosave: choose a folder', 'Pick a folder on this computer. Every change is saved there, with one snapshot for each day you work.'],
     paused: ['Autosave paused. Click to resume', `The browser needs your OK to keep saving to the folder "${d.folder}".`],
-    saving: [d.at ? 'Saved ' + clock(d.at) : 'Saving', ''], ready: [d.at ? 'Saved ' + clock(d.at) : 'Autosave on', d.nas ? 'Every change is saved on your NAS. Click for daily snapshots.' : `Every change is saved to the folder "${d.folder}". Click for daily snapshots.`],
-    error: ['Autosave failed. Click to retry', d.error]
+    saving: [d.at ? 'Saved ' + clock(d.at) : 'Saving', ''], ready: [d.at ? 'Saved ' + clock(d.at) : 'Autosave on', d.nas ? 'Every change is saved on your NAS, and changes from your other computers show up here. Click for daily snapshots.' : `Every change is saved to the folder "${d.folder}". Click for daily snapshots.`],
+    error: [d.nas ? 'NAS not reachable. Retrying' : 'Autosave failed. Click to retry', d.error]
   }[d.state];
   b.textContent = T[0]; b.title = T[1]; b.dataset.state = d.state;
 }
@@ -499,7 +499,7 @@ async function diskConnect(text) {                   // the folder already has a
   let o = null; try { o = JSON.parse(text); } catch { /* no file yet, or not ours */ }
   if (o && (Array.isArray(o.tree) || Array.isArray(o.strokes))) {
     if (JSON.stringify(o.tree) === saved || (o.t && o.t === stamp)) return null;   // the same edit, already here
-    if (pristine || (o.t || 0) > stamp) { try { endPen(); adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp; store(); say(disk.info.nas ? 'Opened the design saved on your NAS.' : 'Opened the design from your autosave folder.'); return null; } catch { /* unreadable: ours replaces it, the old file is kept as a snapshot */ } }
+    if (pristine || (o.t || 0) > stamp) { try { endPen(); adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp; store(); say('Opened the design from your autosave folder.'); return null; } catch { /* unreadable: ours replaces it, the old file is kept as a snapshot */ } }
   }
   return design();
 }
@@ -542,7 +542,11 @@ async function start() {
   if (old && Array.isArray(old.strokes)) { try { root.kids = unpack(old.strokes); stamp = old.t || 0; pristine = false; for (const [k, v] of Object.entries(old.ui || {})) if (k in ui && Number.isFinite(v)) ui[k] = v; for (const k in style) if (old.style && typeof old.style[k] === typeof style[k]) style[k] = old.style[k]; if (!INKS.includes(style.ink)) style.ink = 'black'; } catch { root.kids = starter(surf); pristine = true; } } else { root.kids = starter(surf); if (innerWidth < 700) ui.tree = 0; }
   ui.look = [0, 1, 2, 4].includes(ui.look) ? ui.look : 1; ui.hand = clamp(Math.round(ui.hand) || 190, 140, 240); reflow();
   saved = snap(); setTool('draw'); looks(); ready = true; layout(); new ResizeObserver(layout).observe(stage); tick(); await new Promise(o => requestAnimationFrame(() => requestAnimationFrame(o))); $('load').hidden = true;
-  disk = (await onNas() ? makeNas : makeDisk)({ onState: diskState, onConnect: diskConnect }); disk.start();
+  disk = await onNas() ? makeNas({
+    onState: diskState, current: design, stamp: () => stamp, blank: () => pristine, tell: t => say(t, 9000),
+    idle: () => !drag && !pen && !draft && !pinch && !document.activeElement?.matches('#tree input, input[type=range]:active'),
+    adopt: text => { try { const o = JSON.parse(text); if (!Array.isArray(o.tree) && !Array.isArray(o.strokes)) return false; adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp || Date.now(); pristine = false; store(); buttons(); return true; } catch { return false; } }
+  }) : makeDisk({ onState: diskState, onConnect: diskConnect }); disk.start();
   window.__studio = { get strokes() { return strokes; }, get sel() { return sel; }, get root() { return root; }, get picked() { return picked; }, get home() { return home; }, get disk() { return disk; }, pickNodes, group, ungroup, newGroup, moveNodes, treeAct, renameNode, design, adoptDesign, order, remove, inkPng, go, buttons, addSvg, handles, orbit, flat, ui, style, view, ink, surf, wake, toFlat, toSolid, setTool, cam, looks, render: () => { dirty = true; cancelAnimationFrame(raf); raf = 0; frame(); } };
 }
 start().catch(e => { console.error(e); $('load').innerHTML = '<b>The 3D hand could not start</b>'; const p = document.createElement('p'); p.style.cssText = 'font-size:16px;max-width:36ch;text-align:center;margin:0'; p.textContent = 'This page needs WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari with graphics acceleration on.'; $('load').append(p); });

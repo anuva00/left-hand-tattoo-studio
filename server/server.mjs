@@ -1,7 +1,8 @@
 // Serves the studio and keeps the design on disk. Plain Node, no packages.
 //   DATA_DIR/Left hand tattoo.json          the live design
 //   DATA_DIR/Snapshots/YYYY-MM-DD.json      the last state of each day worked on
-//   DATA_DIR/Snapshots/Before <time>.json   a design that a newer one from another computer replaced
+//   DATA_DIR/Snapshots/Before <time>.json       a design that a newer one from another computer replaced
+//   DATA_DIR/Snapshots/Other copy <time>.json   unsaved work on a computer where the NAS had something newer
 // This is the same layout as the studio's own autosave folder, so an existing folder can be copied in.
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -26,15 +27,19 @@ async function bodyOf(req) { const parts = []; let n = 0; for await (const c of 
 function send(res, status, body = '', headers = {}) { res.writeHead(status, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers }); res.end(body); }
 const JSONT = { 'content-type': 'application/json; charset=utf-8' };
 
-async function save(req, res, url) {
+// A name that is not taken yet, so no kept copy ever replaces another.
+async function spare(name) { for (let i = 1; ; i++) { const f = path.join(SNAPS, name + (i > 1 ? ` (${i})` : '') + '.json'); if (!await readIf(f)) return f; } }
+
+async function save(req, res, url, aside) {
   const at = url.searchParams.get('at') || ''; if (!/^\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d$/.test(at)) return send(res, 400, 'Bad time');
   if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(res, 415, 'JSON only');
   const body = await bodyOf(req); let o = null; try { o = JSON.parse(body); } catch { /* checked below */ }
   if (!o || !(Array.isArray(o.tree) || Array.isArray(o.strokes))) return send(res, 400, 'Not a design');
   await inTurn(async () => {
+    if (aside) { await write(await spare(`Other copy ${at}`), body); return send(res, 204); }
     const old = await readIf(LIVE), have = old && tag(old), want = req.headers['if-match'];
     if (want ? want !== have : old) return send(res, 412, 'The design changed', have ? { etag: have } : {});
-    if (old && url.searchParams.has('keep')) await write(path.join(SNAPS, `Before ${at}.json`), old);
+    if (old && url.searchParams.has('keep')) await write(await spare(`Before ${at}`), old);
     await write(LIVE, body); await write(path.join(SNAPS, at.slice(0, 10) + '.json'), body);
     send(res, 204, '', { etag: tag(body) });
   });
@@ -43,6 +48,7 @@ async function save(req, res, url) {
 async function handle(req, res) {
   const url = new URL(req.url, 'http://studio'), p = decodeURIComponent(url.pathname), get = req.method === 'GET';
   if (p === '/api/design' && req.method === 'PUT') return save(req, res, url);
+  if (p === '/api/aside' && req.method === 'PUT') return save(req, res, url, true);
   if (!get && req.method !== 'HEAD') return send(res, 405, 'Not allowed');
   if (p === '/' || p === '/index.html') {
     const h = { etag: pageTag, 'cache-control': 'no-cache', vary: 'accept-encoding' }; if (req.headers['if-none-match'] === pageTag) return send(res, 304, '', h);
