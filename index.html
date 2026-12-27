@@ -31,6 +31,7 @@
     <button data-look="2" title="After it heals">Healed</button>
     <button data-look="4" title="A rough idea of it years on: softer edges, lighter ink, patchy where the skin wears">Aged</button>
   </div>
+  <button id="padBtn" aria-pressed="true" title="Show or hide the scratchpad at the bottom">Scratchpad</button>
   <label class="chk" title="Shades skin where tattoos usually blur or fade early: palm, sides of the fingers, knuckle creases, around the nails, the wrist crease"><input type="checkbox" id="zones"> Fade zones</label>
   <label class="num" title="Measure your hand from the wrist crease to the tip of the middle finger. Sizes and the true-size stencil use it.">Hand <input type="number" id="hand" min="140" max="240" step="1" value="190" inputmode="numeric"> mm</label>
   <button id="disk" data-state="none">Autosave</button>
@@ -75,6 +76,15 @@
 </main>
 </div>
 <div id="diskPop" hidden></div>
+<section id="pad" aria-label="Scratchpad">
+  <div class="padBar">
+    <h2>Scratchpad</h2>
+    <button id="padSend" title="Copy the sketch onto the hand as editable lines, in a group you can move and resize">Put on hand</button>
+    <button id="padUndo" title="Take away the last stroke">Undo stroke</button>
+    <button id="padClear" title="Wipe the scratchpad">Clear</button>
+  </div>
+  <canvas id="padArea" aria-label="Scratchpad drawing area. Sketch here freely; nothing here is part of the tattoo until you put it on the hand."></canvas>
+</section>
 <footer>
   <div class="set"><label>Width <output id="oWidth"></output><input type="range" id="width" min=".2" max="12" step=".1"></label></div>
   <div class="set"><label>Pointed ends <output id="oTaper"></output><input type="range" id="taper" min="0" max="1" step=".05"></label></div>

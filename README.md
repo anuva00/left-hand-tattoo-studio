@@ -47,6 +47,10 @@ Click the "Saved" button in the studio to open a snapshot. Back up the `data` fo
 
 If Windows shows a ring or a right-click box when you hold the pen down, turn off "press and hold for right-click" in Windows' Pen settings.
 
+## Scratchpad
+
+The strip along the bottom is for trying strokes and sketching ideas. Nothing there is part of the tattoo until you click **Put on hand**, which copies the sketch onto the hand as a group of normal editable lines. The eraser end of the pen (or the right mouse button) rubs strokes out. The sketch is saved with the design.
+
 ## Update
 
 Download the ZIP again, copy it over the same folder (leave `data` alone) and run `sudo docker compose up -d --build` again.

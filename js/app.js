@@ -6,6 +6,7 @@ import { makeDisk } from './disk.js';
 import { makeNas, onNas } from './nas.js';
 import { makeCube } from './cube.js';
 import { readSvg, findSvg, thin } from './svg.js';
+import { makePad } from './pad.js';
 import { SkinView } from './skin.js';
 import { starter } from './starter.js';
 
@@ -19,7 +20,7 @@ const say = (t, ms = 2600) => { const n = $('note'); n.textContent = t; n.classL
 let root = { kids: [] }, strokes = [], sel = new Set(), picked = new Set(), home = null, tool = 'draw', undo = [], redo = [];
 let stamp = 0, pristine = true, panel = null, disk = null, cube = null, drilled = 0;
 const byId = new Map(), parentOf = new Map(), frozen = new Set();
-const style = { width: .16, taper: .6, gap: 0, ink: 'black', closed: false, fill: false }, ui = { smooth: .35, brush: 1.4, tone: .28, light: 0, look: 1, paper: 0, split: .5, zones: 0, tree: 1, hand: 190, press: 1 };
+const style = { width: .16, taper: .6, gap: 0, ink: 'black', closed: false, fill: false }, ui = { smooth: .35, brush: 1.4, tone: .28, light: 0, look: 1, paper: 0, split: .5, zones: 0, tree: 1, hand: 190, press: 1, pad: 1 };
 let surf, ink, view, ready = false, dirty = true, inkDirty = true, moving = 0, fast = 1, draft = null, hover = null, drag = null, pen = null;
 const cam = new THREE.PerspectiveCamera(26, 1, 1, 200), facing = (yaw, pitch) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-pitch, yaw, 0, 'YXZ')), orbit = { q: facing(0, .05), dist: 66, t: V3(2.6, 10.2, -.6) }, flat = { x: 22.5, y: 15, z: 1 };
 let L = { x: 0, y: 0, w: 1, h: 1 }, R = { x: 0, y: 0, w: 1, h: 1 }, dpr = 1, stacked = false;
@@ -30,7 +31,7 @@ function commit() { // call after a finished change
   const now = snap(); if (now === saved) return;
   undo.push(saved); if (undo.length > 120) undo.shift(); redo.length = 0; saved = now; stamp = Date.now(); pristine = false; store(); toDisk(); buttons();
 }
-function store() { try { localStorage.setItem(KEY, JSON.stringify({ strokes: JSON.parse(saved), ui, style, t: stamp })); } catch { /* private window: nothing to keep */ } }
+function store() { try { localStorage.setItem(KEY, JSON.stringify({ strokes: JSON.parse(saved), pad: pad?.get() || [], ui, style, t: stamp })); } catch { /* private window: nothing to keep */ } }
 function restore(s) { saved = s; root.kids = unpack(JSON.parse(s)); picked.clear(); home = null; pen = null; draft = null; stamp = Date.now(); reflow(); store(); toDisk(); }
 function step(from, to) { if (!from.length) return; to.push(saved); restore(from.pop()); }
 
@@ -100,7 +101,7 @@ function adoptDesign(o) {                            // from a file, a snapshot 
   const kids = unpack(o.tree || o.strokes);
   for (const s of kids.flatMap(n => leaves(n))) s.nodes.forEach(n => setNode(n, surf.closest(n.p, n.n)));
   if (Number.isFinite(o.hand)) ui.hand = clamp(Math.round(o.hand), 140, 240);
-  root.kids = kids; picked.clear(); home = null; pen = null; reflow(); commit();
+  root.kids = kids; picked.clear(); home = null; pen = null; if (Array.isArray(o.pad)) pad?.set(o.pad); reflow(); commit();
 }
 
 // ---------- layout
@@ -372,7 +373,7 @@ const HINTS = {
 function setTool(t) { if (tool === 'pen' && t !== 'pen') endPen(); tool = t; if (t !== 'move' && picked.size) { picked.clear(); reflow(); } document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t)); $('hint').textContent = HINTS[t]; const br = t === 'push' || t === 'erase'; $('setBrush').hidden = !br; $('setSmooth').hidden = t !== 'draw'; buttons(); wake(); }
 function buttons() {
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; $('selActs').hidden = !picked.size; const s = chosen()[0] || style, k = mm();
-  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('press').checked = !!ui.press; $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
+  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('press').checked = !!ui.press; $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; $('padBtn').setAttribute('aria-pressed', !!ui.pad); $('pad').hidden = !ui.pad; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
   $('width').value = s.width * 10; $('oWidth').textContent = (s.width * k).toFixed(1) + ' mm'; $('taper').value = s.taper; $('oTaper').textContent = Math.round(s.taper * 100) + '%'; $('gap').value = s.gap * 10; $('oGap').textContent = s.gap ? (s.gap * k).toFixed(1) + ' mm' : 'Off';
   $('smooth').value = ui.smooth; $('oSmooth').textContent = Math.round(ui.smooth * 100) + '%'; $('brush').value = ui.brush * 10; $('oBrush').textContent = Math.round(ui.brush * 2 * k) + ' mm';
   $('closed').setAttribute('aria-pressed', s.closed); $('fill').setAttribute('aria-pressed', s.fill); document.querySelectorAll('#inks button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ink === s.ink)); document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.look === ui.look)); $('paper').setAttribute('aria-pressed', !!ui.paper); $('tone').value = ui.tone; $('light').value = ui.light;
@@ -416,7 +417,7 @@ $('mirror').onclick = () => {                        // flip left to right, acro
 $('clear').onclick = () => { endPen(); if (!root.kids.length) return; root.kids = []; picked.clear(); home = null; reflow(); commit(); say('Cleared. Undo brings it back.'); };
 
 // ---------- files
-const design = () => JSON.stringify({ app: 'left-hand-tattoo', v: 2, t: stamp, hand: ui.hand, tree: pack(root.kids) });
+const design = () => JSON.stringify({ app: 'left-hand-tattoo', v: 2, t: stamp, hand: ui.hand, tree: pack(root.kids), pad: pad?.get() || [] });
 let diskT = 0; function toDisk() { clearTimeout(diskT); diskT = setTimeout(() => disk?.save(design()), 250); }
 let dl = null; try { window.claude?.use?.('downloads').then(d => { dl = d; }).catch(() => {}); } catch { /* opened outside claude.ai */ }
 async function save(filename, data) {
@@ -455,6 +456,10 @@ $('file').onchange = async e => { const f = e.target.files[0]; e.target.value = 
 // ---------- SVG artwork from the clipboard or a file becomes ordinary lines in a new group
 function addSvg(text) {
   let shapes; try { shapes = readSvg(text); } catch (err) { console.warn('SVG import:', err); say('No SVG artwork found there. Copy the SVG code (or the .svg file), not a picture of it.', 6000); return false; }
+  return place(shapes, 'Pasted SVG', 'That SVG has no outlines that fit on the hand.');
+}
+// outlines in flat pixel units (y down) become ordinary lines on the skin, in a new selected group
+function place(shapes, name, none) {
   endPen(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const s of shapes) for (const [x, y] of s.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   // lands where the pointer is on the flat side, otherwise in the middle of the back of the hand, about 6 cm across
   const at = hover?.q && Number.isFinite(hover.q.u) ? hover.q : { u: 10.95, v: 15.3 }, k = 6 / mm() * 10 / Math.max(x1 - x0, y1 - y0, 1e-6), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, made = []; let lost = 0;
@@ -464,15 +469,24 @@ function addSvg(text) {
       const q = surf.fromUv(P[i][0], P[i][1]); if (!q) { lost++; return; }
       const a = P[idx[j - 1] ?? (s.closed ? idx[idx.length - 1] : i)], b = P[idx[j + 1] ?? (s.closed ? idx[0] : i)], t1 = Math.atan2(P[i][1] - a[1], P[i][0] - a[0]), t2 = Math.atan2(b[1] - P[i][1], b[0] - P[i][0]);
       const turn = a === P[i] || b === P[i] ? 0 : Math.abs(Math.atan2(Math.sin(t2 - t1), Math.cos(t2 - t1)));
-      nodes.push({ p: q.p.clone(), n: q.n.clone(), w: 1, c: turn > .6 });
+      nodes.push({ p: q.p.clone(), n: q.n.clone(), w: s.w ? s.w[i] : 1, c: turn > .6 });
     });
     if (nodes.length < 2 || (s.fill && nodes.length < 3)) continue;
-    made.push(makeStroke(nodes, { width: s.fill ? .04 : clamp(s.width * k, .03, 1.2), taper: 0, gap: 0, ink: INKS.includes(s.ink) ? s.ink : 'black', closed: s.closed && nodes.length > 2, fill: s.fill }));
+    made.push(makeStroke(nodes, { width: s.fill ? .04 : s.cm || clamp(s.width * k, .03, 1.2), taper: 0, gap: 0, ink: INKS.includes(s.ink) ? s.ink : 'black', closed: s.closed && nodes.length > 2, fill: s.fill }));
   }
-  if (!made.length) { say('That SVG has no outlines that fit on the hand.'); return false; }
-  const g = makeGroup('Pasted SVG', made); g.open = made.length <= 12; (home || root).kids.push(g); setTool('move'); picked = new Set([g.id]); reflow(); commit();
-  say(`Added ${made.length} ${made.length === 1 ? 'line' : 'lines'} as the group "Pasted SVG". Drag to place it; the violet handle turns and resizes.` + (lost ? ' Parts that fell off the skin were trimmed.' : ''), 6000); return true;
+  if (!made.length) { say(none); return false; }
+  const g = makeGroup(name, made); g.open = made.length <= 12; (home || root).kids.push(g); setTool('move'); picked = new Set([g.id]); reflow(); commit();
+  say(`Added ${made.length} ${made.length === 1 ? 'line' : 'lines'} as the group "${name}". Drag to place it; the violet handle turns and resizes.` + (lost ? ' Parts that fell off the skin were trimmed.' : ''), 6000); return true;
 }
+
+// ---------- scratchpad
+const pad = makePad($('padArea'), { pressure: () => !!ui.press, onChange: () => { stamp = Date.now(); pristine = false; store(); toDisk(); } });
+$('padBtn').onclick = () => { ui.pad = ui.pad ? 0 : 1; buttons(); store(); };
+$('padUndo').onclick = () => pad.undo(); $('padClear').onclick = () => pad.clear();
+$('padSend').onclick = () => {
+  const list = pad.get().filter(s => s.length >= 6); if (!list.length) return say('The scratchpad is empty. Sketch something there first.');
+  place(list.map(s => { const pts = [], w = []; for (let i = 0; i < s.length; i += 3) { pts.push([s[i], s[i + 1]]); w.push(s[i + 2]); } return { pts, w, closed: false, fill: false, cm: style.width, ink: style.ink }; }), 'From scratchpad', 'That sketch does not fit on the hand.');
+};
 addEventListener('paste', e => {
   if (e.target.matches?.('input,textarea') || !ready) return; const d = e.clipboardData; if (!d) return;
   const f = [...d.files].find(f => f.type === 'image/svg+xml' || /\.svg$/i.test(f.name)); if (f) { e.preventDefault(); f.text().then(addSvg); return; }
@@ -498,7 +512,7 @@ function diskState(d) {
 async function diskConnect(text) {                   // the folder already has a design: keep whichever is newer
   let o = null; try { o = JSON.parse(text); } catch { /* no file yet, or not ours */ }
   if (o && (Array.isArray(o.tree) || Array.isArray(o.strokes))) {
-    if (JSON.stringify(o.tree) === saved || (o.t && o.t === stamp)) return null;   // the same edit, already here
+    if ((JSON.stringify(o.tree) === saved && JSON.stringify(o.pad || []) === JSON.stringify(pad.get())) || (o.t && o.t === stamp)) return null;   // the same edit, already here
     if (pristine || (o.t || 0) > stamp) { try { endPen(); adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp; store(); say('Opened the design from your autosave folder.'); return null; } catch { /* unreadable: ours replaces it, the old file is kept as a snapshot */ } }
   }
   return design();
@@ -539,7 +553,7 @@ async function start() {
   let old = null; try { old = JSON.parse(localStorage.getItem(KEY)); } catch { /* start fresh */ }
   panel = makePanel($('treeList'), { root: () => root, picked: () => picked, home: () => home, pick: (ids, o) => { if (tool !== 'move' && ids.length) setTool('move'); pickNodes(ids, o); }, act: treeAct, rename: renameNode, move: moveNodes });
   cube = makeCube($('cube'), { go, turn: (dx, dy) => panBy('R', dx * 1.4, dy * 1.4, true) });
-  if (old && Array.isArray(old.strokes)) { try { root.kids = unpack(old.strokes); stamp = old.t || 0; pristine = false; for (const [k, v] of Object.entries(old.ui || {})) if (k in ui && Number.isFinite(v)) ui[k] = v; for (const k in style) if (old.style && typeof old.style[k] === typeof style[k]) style[k] = old.style[k]; if (!INKS.includes(style.ink)) style.ink = 'black'; } catch { root.kids = starter(surf); pristine = true; } } else { root.kids = starter(surf); if (innerWidth < 700) ui.tree = 0; }
+  if (old && Array.isArray(old.strokes)) { try { root.kids = unpack(old.strokes); pad.set(old.pad); stamp = old.t || 0; pristine = false; for (const [k, v] of Object.entries(old.ui || {})) if (k in ui && Number.isFinite(v)) ui[k] = v; for (const k in style) if (old.style && typeof old.style[k] === typeof style[k]) style[k] = old.style[k]; if (!INKS.includes(style.ink)) style.ink = 'black'; } catch { root.kids = starter(surf); pristine = true; } } else { root.kids = starter(surf); if (innerWidth < 700) ui.tree = 0; }
   ui.look = [0, 1, 2, 4].includes(ui.look) ? ui.look : 1; ui.hand = clamp(Math.round(ui.hand) || 190, 140, 240); reflow();
   saved = snap(); setTool('draw'); looks(); ready = true; layout(); new ResizeObserver(layout).observe(stage); tick(); await new Promise(o => requestAnimationFrame(() => requestAnimationFrame(o))); $('load').hidden = true;
   disk = await onNas() ? makeNas({
@@ -547,6 +561,6 @@ async function start() {
     idle: () => !drag && !pen && !draft && !pinch && !document.activeElement?.matches('#tree input, input[type=range]:active'),
     adopt: text => { try { const o = JSON.parse(text); if (!Array.isArray(o.tree) && !Array.isArray(o.strokes)) return false; adoptDesign(o); clearTimeout(diskT); stamp = o.t || stamp || Date.now(); pristine = false; store(); buttons(); return true; } catch { return false; } }
   }) : makeDisk({ onState: diskState, onConnect: diskConnect }); disk.start();
-  window.__studio = { get strokes() { return strokes; }, get sel() { return sel; }, get root() { return root; }, get picked() { return picked; }, get home() { return home; }, get disk() { return disk; }, pickNodes, group, ungroup, newGroup, moveNodes, treeAct, renameNode, design, adoptDesign, order, remove, inkPng, go, buttons, addSvg, handles, orbit, flat, ui, style, view, ink, surf, wake, toFlat, toSolid, setTool, cam, looks, render: () => { dirty = true; cancelAnimationFrame(raf); raf = 0; frame(); } };
+  window.__studio = { get strokes() { return strokes; }, get sel() { return sel; }, get root() { return root; }, get picked() { return picked; }, get home() { return home; }, get disk() { return disk; }, pad, pickNodes, group, ungroup, newGroup, moveNodes, treeAct, renameNode, design, adoptDesign, order, remove, inkPng, go, buttons, addSvg, handles, orbit, flat, ui, style, view, ink, surf, wake, toFlat, toSolid, setTool, cam, looks, render: () => { dirty = true; cancelAnimationFrame(raf); raf = 0; frame(); } };
 }
 start().catch(e => { console.error(e); $('load').innerHTML = '<b>The 3D hand could not start</b>'; const p = document.createElement('p'); p.style.cssText = 'font-size:16px;max-width:36ch;text-align:center;margin:0'; p.textContent = 'This page needs WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari with graphics acceleration on.'; $('load').append(p); });
