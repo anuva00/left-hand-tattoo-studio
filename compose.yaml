@@ -1,0 +1,12 @@
+services:
+  tattoo-studio:
+    build: .
+    image: left-hand-tattoo-studio
+    container_name: tattoo-studio
+    restart: unless-stopped
+    ports:
+      - "${STUDIO_PORT:-8090}:8080"
+    volumes:
+      - ./data:/data          # your designs and daily snapshots
+    security_opt:
+      - no-new-privileges:true
