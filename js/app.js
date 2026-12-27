@@ -206,8 +206,24 @@ function setNode(n, q) { n.p.copy(q.p); n.n.copy(q.n); n.q = q; }
 
 // Slide lines over the skin. On the flat side this is an exact shift; across panels or in 3D the design is
 // carried along the surface and pressed back onto it.
+// Moving, turning and resizing are done on the flat sheet whenever the whole selection lies on one panel (back of the
+// hand or palm). The sheet is unwrapped at true size, so the drawing keeps its exact shape there and on the 3D hand.
+// Returns 'done', 'off' when part of it would leave the skin (the caller then leaves it where it was), or 'no' when the
+// selection spans both panels and has to be carried around the hand in 3D instead.
+function carryFlat(items, c0, c1, turn, k) {
+  if (c0.isl !== c1.isl) return 'no'; const cs = Math.cos(turn), sn = Math.sin(turn), to = [];
+  for (const s of items) { const l = []; to.push(l); for (const n of s.from) {
+    const q = n.q0 || (n.q0 = surf.closest(n.p, n.n)); if (q.isl !== c0.isl) return 'no';
+    const x = (q.u - c0.u) * k, y = (q.v - c0.v) * k, t = surf.fromUv(c1.u + x * cs - y * sn, c1.v + x * sn + y * cs); if (!t || t.isl !== c0.isl) { say('It stops at the edge of the skin, so the shape stays intact. Make it smaller to fit it there.'); return 'off'; } l.push(t);
+  } }
+  items.forEach((s, i) => s.s.nodes.forEach((n, j) => {
+    const o = s.from[j], t = to[i][j]; setNode(n, t);
+    if (o.ho || o.hi) { const Q = new THREE.Quaternion().setFromAxisAngle(t.n, turn).multiply(new THREE.Quaternion().setFromUnitVectors(o.n, t.n)); for (const h of ['ho', 'hi']) if (o[h]) n[h] = o[h].clone().applyQuaternion(Q).multiplyScalar(k); }
+  }));
+  return 'done';
+}
 function slide(items, a, b, side) {
-  if (side === 'L' && a.isl === b.isl) { const du = b.u - a.u, dv = b.v - a.v; const to = items.map(s => s.from.map(n => { const q = n.q0 || (n.q0 = surf.closest(n.p, n.n)); return q.isl === a.isl ? surf.fromUv(q.u + du, q.v + dv) : null; })); if (to.every(l => l.every(Boolean))) { items.forEach((s, i) => s.s.nodes.forEach((n, j) => setNode(n, to[i][j]))); return; } }
+  const r = carryFlat(items, a, b, 0, 1); if (r !== 'no') return;
   const Q = new THREE.Quaternion().setFromUnitVectors(a.n, b.n); carry(items, a.p, b.p, Q, 1);
 }
 function carry(items, c0, c1, Q, k) { for (const s of items) s.s.nodes.forEach((n, j) => { const o = s.from[j], p = o.p.clone().sub(c0).applyQuaternion(Q).multiplyScalar(k).add(c1), nn = o.n.clone().applyQuaternion(Q); setNode(n, surf.closest(p, nn)); for (const h of ['ho', 'hi']) if (o[h]) n[h] = o[h].clone().applyQuaternion(Q).multiplyScalar(k); }); }
@@ -321,7 +337,7 @@ over.addEventListener('pointermove', e => {
   if (!drag) { const s = pane(x, y); mark(s && pick(x, y, s), s); over.style.cursor = !hover ? 'grab' : tool === 'move' ? 'default' : 'crosshair'; wake(); return; }
   const d = drag, within = pane(x, y) === d.side; if (d.x0 !== undefined && Math.hypot(x - d.x0, y - d.y0) > (e.pointerType === 'mouse' ? 3 : 7)) d.moved = true;   // a pen tip slips a little on glass
   if (d.kind === 'cam') { if (d.zoom) zoomAt(d.side, d.x0, d.y0, Math.exp((d.y - y) * .008)); else if (d.spin === 'roll') { const cx = R.x + R.w / 2, cy = R.y + R.h / 2; let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx); a = Math.atan2(Math.sin(a), Math.cos(a)); panBy('R', a, 0, 'roll'); } else panBy(d.side, x - d.x, y - d.y, d.spin); d.x = x; d.y = y; hover = null; return; }
-  if (d.kind === 'spin') { const c = d.g.c, a = Math.atan2(y - c[1], x - c[0]), r = Math.hypot(x - c[0], y - c[1]); d.now = a; let k = clamp(r / d.r0, .08, 8); if (Math.abs(k - 1) < .04) k = 1; let t = a - d.a0; if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12; const Q = new THREE.Quaternion().setFromAxisAngle(d.g.q.n, -t); carry(d.items, d.g.q.p, d.g.q.p, Q, k); touch(d.items.map(i => i.s)); return; }
+  if (d.kind === 'spin') { const c = d.g.c, a = Math.atan2(y - c[1], x - c[0]), r = Math.hypot(x - c[0], y - c[1]); d.now = a; let k = clamp(r / d.r0, .08, 8); if (Math.abs(k - 1) < .04) k = 1; let t = a - d.a0; if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12; if (carryFlat(d.items, d.g.q, d.g.q, -t, k) === 'no') { const Q = new THREE.Quaternion().setFromAxisAngle(d.g.q.n, -t); carry(d.items, d.g.q.p, d.g.q.p, Q, k); } touch(d.items.map(i => i.s)); return; }
   const list = d.kind === 'draw' && e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of list.length ? list : [e]) {
     const [px, py] = spot(ev), q = within ? pick(px, py, d.side) : null; if (!q) continue; mark(q, d.side);
