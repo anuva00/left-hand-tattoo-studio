@@ -18,8 +18,11 @@
     <button data-tool="move" title="Move (V): drag a line, or drag its points">Move</button>
     <button data-tool="draw" title="Draw (B): draw freehand on either side">Draw</button>
     <button data-tool="pen" title="Points (P): click to place points">Points</button>
+    <button data-tool="line" title="Line (L): exact straight lines, and guides">Line</button>
+    <button data-tool="shape" title="Shape (S): circles, squares, stars, dots, finger bands">Shape</button>
     <button data-tool="push" title="Push (G): nudge everything under the brush">Push</button>
     <button data-tool="erase" title="Erase (E): rub out parts of lines">Erase</button>
+    <button data-tool="measure" title="Measure (M): distance along the skin in mm">Measure</button>
   </div>
   <div class="grp">
     <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -55,7 +58,8 @@
     <button id="treeDel" title="Delete the selected drawings or groups (Delete key). Undo brings them back.">Delete</button>
   </div>
   <div id="treeList" role="tree" aria-label="Drawings, front-most first"></div>
-  <p class="tip">Top of the list is in front. Double-click a name to rename. Drag rows to reorder or drop them into a group.</p>
+  <section id="props" aria-label="Size and place" hidden></section>
+  <p class="tip" id="treeTip">Top of the list is in front. Double-click a name to rename. Drag rows to reorder or drop them into a group.</p>
 </aside>
 <main id="stage">
   <canvas id="gl"></canvas>
@@ -65,6 +69,8 @@
   <div class="hud" id="hudL">
     <button id="fit2">Fit</button>
     <button id="paper" aria-pressed="false">Paper</button>
+    <button id="snapBtn" aria-pressed="false" title="Snap (N turns it on and off), grid, guides and symmetry">Snap</button>
+    <button id="detailBtn" aria-pressed="false" title="See the stencil at its real size, with small gaps and thin lines listed">Check detail</button>
     <button id="refBtn" aria-pressed="false" title="Lay a photo over the flat hand to trace from. It is never part of the design">Reference</button>
   </div>
   <div class="hud" id="refPanel" hidden></div>
@@ -74,11 +80,13 @@
     <label>Skin tone <input type="range" id="tone" min="0" max="1" step=".01" value=".28"></label>
     <label>Light <input type="range" id="light" min="-3.14" max="3.14" step=".02" value="0"></label>
   </div>
+  <section id="detail" aria-label="Check detail" hidden></section>
   <div id="load" role="status"><b>Loading the hand</b><i><u id="bar"></u></i></div>
   <div id="note" role="status"></div>
 </main>
 </div>
 <div id="diskPop" hidden></div>
+<div id="snapPop" hidden></div>
 <section id="pad" aria-label="Scratchpad">
   <div class="padBar">
     <h2>Scratchpad</h2>
@@ -89,6 +97,7 @@
   <canvas id="padArea" aria-label="Scratchpad drawing area. Sketch here freely; nothing here is part of the tattoo until you put it on the hand."></canvas>
 </section>
 <footer>
+  <div id="kitBar" hidden></div>
   <div class="set"><label>Width <output id="oWidth"></output><input type="range" id="width" min=".2" max="12" step=".1"></label></div>
   <div class="set"><label>Pointed ends <output id="oTaper"></output><input type="range" id="taper" min="0" max="1" step=".05"></label></div>
   <div class="set" title="Leaves a strip of bare skin where this line crosses the ones under it"><label>Stencil gap <output id="oGap"></output><input type="range" id="gap" min="0" max="4" step=".1"></label></div>
@@ -102,6 +111,7 @@
   </div>
   <div class="grp" id="selActs">
     <button id="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+    <button id="repeat" title="Dots along the chosen line. Or choose a drawing, Ctrl+click a line, and the drawing repeats along it">Repeat</button>
     <button id="mirror" title="Flip left to right">Mirror</button>
     <label class="chk" title="Off: a drawing keeps its exact shape on the flat sheet and wraps with the skin. On: when you move, turn or resize it in the 3D view it keeps its shape as you see it there, and the flat side shows the compensated shape for the stencil"><input type="checkbox" id="decal"> Straight in 3D view</label>
     <button id="straight" title="Lay the chosen drawing out again so it looks undistorted from the present 3D view. Turn the hand first to choose the direction; Undo puts it back">Straighten to view</button>

@@ -7,6 +7,7 @@ const SVG = {
   group: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M1.5 4.5h4l1.5 1.5h7.5v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
   line: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 12c2-8 5-9 6-4s4 3 6-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   shape: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 1.5c4 2 6 5 5.5 8.5s-4 5-6.5 4S1.5 10 2.5 6 5 2 8 1.5z" fill="currentColor"/></svg>',
+  guide: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 13.5l11-11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/></svg>',
   dot: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="3.4" fill="currentColor"/></svg>',
   eye: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M1.5 8c2-3.5 4-5 6.5-5s4.5 1.5 6.5 5c-2 3.5-4 5-6.5 5s-4.5-1.5-6.5-5z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>',
   eyeOff: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M1.5 8c2-3.5 4-5 6.5-5s4.5 1.5 6.5 5c-2 3.5-4 5-6.5 5s-4.5-1.5-6.5-5z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.6"/></svg>',
@@ -38,8 +39,8 @@ export function makePanel(list, api) {
       row.setAttribute('role', 'treeitem'); row.setAttribute('aria-level', depth + 1); row.setAttribute('aria-selected', picked.has(n.id));
       if (n.kids) { row.setAttribute('aria-expanded', n.open !== false); const t = btn('tw', n.open !== false ? SVG.open : SVG.shut, n.open !== false ? 'Fold' : 'Unfold'); t.dataset.act = 'fold'; row.append(t); }
       else row.append(el('span', 'tw'));
-      const kind = n.kids ? 'group' : n.fill ? 'shape' : n.nodes.length === 1 ? 'dot' : 'line', ic = el('span', 'ic', SVG[kind]);
-      if (!n.kids) ic.style.color = INK[n.ink] || INK.black; row.append(ic);
+      const kind = n.kids ? 'group' : n.guide ? 'guide' : n.fill ? 'shape' : n.nodes.length === 1 ? 'dot' : 'line', ic = el('span', 'ic', SVG[kind]);
+      if (n.guide) ic.style.color = n.axis ? '#ff7ac0' : '#5fd0d8'; else if (!n.kids) ic.style.color = INK[n.ink] || INK.black; row.append(ic);
       const nm = el('span', 'nm'); nm.textContent = n.name || 'Untitled'; row.append(nm);
       if (n === home) { const tag = el('span', 'tag'); tag.textContent = 'drawing here'; row.append(tag); }
       const eye = btn('eye', h ? SVG.eyeOff : SVG.eye, n.hide ? 'Show' : 'Hide', !!n.hide); eye.dataset.act = 'hide';

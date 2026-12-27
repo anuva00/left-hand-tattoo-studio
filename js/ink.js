@@ -6,18 +6,23 @@ let nextId = 1;
 export const INKS = ['black', 'grey', 'red', 'blue'];
 
 export function makeStroke(nodes, style) {
-  return { id: nextId++, name: style.name, nodes, width: style.width, taper: style.taper, gap: style.gap, ink: style.ink, closed: !!style.closed, fill: !!style.fill };
+  return { id: nextId++, name: style.name, nodes, width: style.width, taper: style.taper, gap: style.gap, ink: style.ink, closed: !!style.closed, fill: !!style.fill, ...(style.sheet ? { sheet: true } : {}), ...(style.guide ? { guide: true } : {}) };
 }
 // A group is a node with kids. Kids are kept in paint order, back to front.
 export const makeGroup = (name, kids = []) => ({ id: nextId++, name, kids, open: true });
 export const cloneNode = n => ({ p: n.p.clone(), n: n.n.clone(), w: n.w, c: n.c, ...(n.ho ? { ho: n.ho.clone() } : {}), ...(n.hi ? { hi: n.hi.clone() } : {}), ...(n.split ? { split: true } : {}) });
 export const cloneStroke = s => ({ ...s, id: nextId++, nodes: s.nodes.map(cloneNode) });
-export const cloneTree = n => n.kids ? { ...n, id: nextId++, kids: n.kids.map(cloneTree) } : cloneStroke(n);
+export const cloneTree = n => n.kids ? { ...n, id: nextId++, ...(n.rp ? { rp: { ...n.rp } } : {}), kids: n.kids.map(cloneTree) } : cloneStroke(n);
 export const leaves = (n, out = []) => { if (n.kids) n.kids.forEach(k => leaves(k, out)); else out.push(n); return out; };
 
+// Extra marks a line can carry, all optional so files go both ways between versions:
+//   sheet  its curve is worked out on the unwrapped sheet, so "straight" is exact there and runs on over the finger cuts (sh)
+//   guide  a construction line: shown on screen, never inked or exported. Saved as hidden (h), so older versions never ink it (gd, and gh if really hidden)
+//   axis   the guide that symmetry mirrors across (ax)
+//   rp     on a group: its drawings repeat along a line, with these settings; role 1 = that line, role 2 = what is repeated (ro)
 // Saved form. A group is { nm, k: [...] }; a line is { nm, w, t, g, i, c, f, n: [[x,y,z, nx,ny,nz, width, corner], ...] }.
 const hv = v => v ? [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)] : 0;       // a direction handle, or 0 for automatic
-const flags = s => ({ ...(s.name ? { nm: s.name } : {}), ...(s.hide ? { h: 1 } : {}), ...(s.lock ? { l: 1 } : {}) });
+const flags = s => ({ ...(s.name ? { nm: s.name } : {}), ...(s.hide || s.guide ? { h: 1 } : {}), ...(s.lock ? { l: 1 } : {}), ...(s.guide ? { gd: 1, ...(s.hide ? { gh: 1 } : {}), ...(s.axis ? { ax: 1 } : {}) } : {}), ...(s.sheet ? { sh: 1 } : {}), ...(s.role ? { ro: s.role } : {}), ...(s.rp ? { rp: s.rp } : {}) });
 export const pack = L => L.map(s => s.kids ? { ...flags(s), o: +(s.open !== false), k: pack(s.kids) } : {
   ...flags(s), w: s.width, t: s.taper, g: s.gap, i: s.ink, c: +s.closed, f: +s.fill,
   n: s.nodes.map(a => [+a.p.x.toFixed(3), +a.p.y.toFixed(3), +a.p.z.toFixed(3), +a.n.x.toFixed(2), +a.n.y.toFixed(2), +a.n.z.toFixed(2), +(a.w ?? 1).toFixed(2), a.c ? 1 : 0, ...(a.ho || a.hi ? [hv(a.ho), hv(a.hi), a.split ? 1 : 0] : [])])
@@ -27,8 +32,8 @@ export function unpack(L, depth = 0) {
   const num = (v, a, b, d) => Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : d, out = [];
   for (const s of L) {
     if (!s || typeof s !== 'object') throw new Error('Not a design file');
-    const base = { id: nextId++, name: typeof s.nm === 'string' && s.nm.trim() ? s.nm.slice(0, 80) : undefined, hide: !!s.h, lock: !!s.l };
-    if (Array.isArray(s.k)) { out.push({ ...base, kids: unpack(s.k, depth + 1), open: s.o !== 0 }); continue; }
+    const base = { id: nextId++, name: typeof s.nm === 'string' && s.nm.trim() ? s.nm.slice(0, 80) : undefined, hide: s.gd ? !!s.gh : !!s.h, lock: !!s.l, ...(s.gd ? { guide: true, ...(s.ax ? { axis: true } : {}) } : {}), ...(s.sh ? { sheet: true } : {}), ...(s.ro === 1 || s.ro === 2 ? { role: s.ro } : {}) };
+    if (Array.isArray(s.k)) { const g = { ...base, kids: unpack(s.k, depth + 1), open: s.o !== 0 }; if (s.rp && typeof s.rp === 'object') g.rp = { by: s.rp.by === 'gap' ? 'gap' : 'n', n: Math.round(num(s.rp.n, 1, 400, 8)), gap: num(s.rp.gap, .1, 100, 3), a: num(s.rp.a, .05, 5, 1), b: num(s.rp.b, .05, 5, 1), rot: s.rp.rot ? 1 : 0, ang: num(s.rp.ang, -360, 360, 0) }; out.push(g); continue; }
     if (!s.n.length) continue;
     out.push({
       ...base, width: num(s.w, .02, 3, .12), taper: num(s.t, 0, 1, 0), gap: num(s.g, 0, 1, 0), ink: INKS.includes(s.i) ? s.i : 'black', closed: !!s.c, fill: !!s.f,
@@ -43,6 +48,19 @@ const cr = (a, b, c, d, t) => .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c
 // Segment i runs from node b to node c as a cubic Bezier with control points P1 and P2. A node's own direction
 // handles (ho = out, hi = in, offsets from the point) are used when set; otherwise the neighbours shape the curve
 // (Catmull-Rom), and at an open end or a corner the missing neighbour is extended as a parabola.
+let SH = null; export const useSheet = surf => { SH = surf; };
+const onSkin = n => n.q || (n.q = SH.closest(n.p, n.n));
+// The same curve for a `sheet` line, in sheet centimetres from node i: { q, P1, P2, C, turn }, or null when there is no straight way
+function ctlSheet(st, i) {
+  const N = st.nodes, m = N.length, cl = st.closed && m > 2, get = i => cl ? N[(i + m) % m] : N[i], b = get(i), c = get(i + 1), qb = onSkin(b), qc = onSkin(c), S = SH.sheet, w = S.way(qb, qc); if (!w) return null;
+  const C = [w.x, w.y], len = Math.hypot(...C), back = v => { const k = Math.cos(-w.turn), s = Math.sin(-w.turn); return [v[0] * k - v[1] * s, v[0] * s + v[1] * k]; }, lim = v => { const l = Math.hypot(...v), k = l > len * 1.6 ? len * 1.6 / l : 1; return [v[0] * k, v[1] * k]; };
+  const a = b.c || b.ho ? null : get(i - 1), d = c.c || c.hi ? null : get(i + 2), wa = a && S.way(qb, onSkin(a)), wd = d && S.way(qc, onSkin(d));
+  let A = wa ? lim([wa.x, wa.y]) : null, D = null; if (wd) { D = back(lim([wd.x, wd.y])); D = [D[0] + C[0], D[1] + C[1]]; }
+  if (!A) A = lim(D ? [D[0] - 3 * C[0], D[1] - 3 * C[1]] : [-C[0], -C[1]]);
+  if (!D) { D = wa ? [3 * C[0] + A[0] - C[0], 3 * C[1] + A[1] - C[1]] : [C[0], C[1]]; D = lim(D); D = [D[0] + C[0], D[1] + C[1]]; }
+  const P1 = b.ho ? S.toSheet(qb, b.ho) : [(C[0] - A[0]) / 6, (C[1] - A[1]) / 6]; let P2; if (c.hi) { P2 = back(S.toSheet(qc, c.hi)); P2 = [P2[0] + C[0], P2[1] + C[1]]; } else P2 = [C[0] - D[0] / 6, C[1] - D[1] / 6];
+  return { b, c, qb, qc, P1, P2, C, turn: w.turn, len };
+}
 export function ctl(st, i) {
   const N = st.nodes, m = N.length, cl = st.closed && m > 2, get = i => cl ? N[(i + m) % m] : N[i], b = get(i), c = get(i + 1), len = b.p.distanceTo(c.p);
   const A = new THREE.Vector3(), D = new THREE.Vector3(); let a = b.c ? null : get(i - 1), d = c.c ? null : get(i + 2);
@@ -56,6 +74,11 @@ export function ctl(st, i) {
 // The two handle ends of node j as offsets from the point: { ho, hi }, either may be missing at an open end
 export function handles(st, j) {
   const m = st.nodes.length, cl = st.closed && m > 2, n = st.nodes[j], out = {}; if (m < 2) return out;
+  if (st.sheet) {
+    const a = cl || j < m - 1 ? ctlSheet(st, j) : null, b = cl || j > 0 ? ctlSheet(st, (j - 1 + m) % m) : null, S = SH.sheet;
+    if (a) out.ho = S.toSpace(a.qb, ...a.P1); if (b) { const x = b.P2[0] - b.C[0], y = b.P2[1] - b.C[1], c = Math.cos(b.turn), s = Math.sin(b.turn); out.hi = S.toSpace(b.qc, x * c - y * s, x * s + y * c); }
+    if ((a || !(cl || j < m - 1)) && (b || !(cl || j > 0))) return out;
+  }
   if (cl || j < m - 1) out.ho = ctl(st, j).P1.sub(n.p); if (cl || j > 0) out.hi = ctl(st, (j - 1 + m) % m).P2.sub(n.p);
   return out;
 }
@@ -65,6 +88,15 @@ export function trace(surf, st, raw) {
   if (m === 1) { const q = surf.closest(N[0].p, N[0].n); q.s = 0; q.w = 1; q.r = st.width / 2; q.k = 0; q.f = 0; return Object.assign([q], { len: 0 }); }
   const cl = st.closed && m > 2, segs = cl ? m : m - 1;
   for (let i = 0; i < segs; i++) {
+    const F = st.sheet && !raw ? ctlSheet(st, i) : null;
+    if (F) {
+      const { b, c, qb, P1, P2, C } = F, k = Math.max(1, Math.ceil(Math.max(F.len, (Math.hypot(...P1) + Math.hypot(P2[0] - P1[0], P2[1] - P1[1]) + Math.hypot(C[0] - P2[0], C[1] - P2[1])) * .9) / .085)), here = []; let ok = true;
+      for (let j = 0; j < k + (i === segs - 1 ? 1 : 0); j++) {
+        const t = j / k, u = 1 - t, x = 3 * u * u * t * P1[0] + 3 * u * t * t * P2[0] + t * t * t * C[0], y = 3 * u * u * t * P1[1] + 3 * u * t * t * P2[1] + t * t * t * C[1], q = surf.sheet.walk(qb, x, y); if (!q) { ok = false; break; }
+        q.w = (b.w ?? 1) * (1 - t) + (c.w ?? 1) * t; q.k = i; q.f = t; here.push(q);
+      }
+      if (ok) { out.push(...here); continue; }
+    }
     const { b, c, P1, P2, len } = ctl(st, i), k = raw ? 1 : Math.max(1, Math.ceil(Math.max(len, (b.p.distanceTo(P1) + P1.distanceTo(P2) + P2.distanceTo(c.p)) * .8) / .085));
     for (let j = 0; j < k + (i === segs - 1 ? 1 : 0); j++) {
       const t = j / k, u = 1 - t, p = b.p.clone().multiplyScalar(u * u * u).addScaledVector(P1, 3 * u * u * t).addScaledVector(P2, 3 * u * t * t).addScaledVector(c.p, t * t * t);
