@@ -19,7 +19,7 @@ const say = (t, ms = 2600) => { const n = $('note'); n.textContent = t; n.classL
 let root = { kids: [] }, strokes = [], sel = new Set(), picked = new Set(), home = null, tool = 'draw', undo = [], redo = [];
 let stamp = 0, pristine = true, panel = null, disk = null, cube = null, drilled = 0;
 const byId = new Map(), parentOf = new Map(), frozen = new Set();
-const style = { width: .16, taper: .6, gap: 0, ink: 'black', closed: false, fill: false }, ui = { smooth: .35, brush: 1.4, tone: .28, light: 0, look: 1, paper: 0, split: .5, zones: 0, tree: 1, hand: 190 };
+const style = { width: .16, taper: .6, gap: 0, ink: 'black', closed: false, fill: false }, ui = { smooth: .35, brush: 1.4, tone: .28, light: 0, look: 1, paper: 0, split: .5, zones: 0, tree: 1, hand: 190, press: 1 };
 let surf, ink, view, ready = false, dirty = true, inkDirty = true, moving = 0, fast = 1, draft = null, hover = null, drag = null, pen = null;
 const cam = new THREE.PerspectiveCamera(26, 1, 1, 200), facing = (yaw, pitch) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-pitch, yaw, 0, 'YXZ')), orbit = { q: facing(0, .05), dist: 66, t: V3(2.6, 10.2, -.6) }, flat = { x: 22.5, y: 15, z: 1 };
 let L = { x: 0, y: 0, w: 1, h: 1 }, R = { x: 0, y: 0, w: 1, h: 1 }, dpr = 1, stacked = false;
@@ -253,7 +253,13 @@ function zoomAt(side, x, y, k) {
   else { const q = pick(x, y, 'R'), d = clamp(orbit.dist / k, 7, 95), f = 1 - d / orbit.dist; if (q && f > 0) orbit.t.lerp(q.p, f); orbit.dist = d; }
   wake(true);
 }
-const trailW = e => e.pointerType === 'pen' && e.pressure ? clamp(.35 + e.pressure * 1.3, .3, 1.6) : 1;
+// Pen: pressing harder makes the line wider, and laying the pen over (past about 35 degrees) widens it a little more.
+// A pen with no pressure sensor reports 0.5, which gives the set width.
+const trailW = e => { if (e.pointerType !== 'pen' || !ui.press) return 1; const tilt = Math.hypot(e.tiltX || 0, e.tiltY || 0); return clamp((.3 + 1.4 * (e.pressure || .5)) * (1 + clamp((tilt - 35) / 40, 0, 1) * .4), .25, 2); };
+// Once a pen has been used, fingers never draw: a touch only moves the view, and a touch that lands while the pen is
+// down or was near the screen a moment ago is a resting palm and is ignored altogether.
+const penState = { seen: false, down: false, at: -1e9 }, palms = new Set();
+const viewNow = () => ({ q: orbit.q.clone(), dist: orbit.dist, t: orbit.t.clone(), flat: { ...flat } }), viewBack = v => { orbit.q.copy(v.q); orbit.dist = v.dist; orbit.t.copy(v.t); Object.assign(flat, v.flat); };
 
 over.addEventListener('contextmenu', e => e.preventDefault());
 over.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });      // no browser auto-scroll on the middle button
@@ -261,10 +267,18 @@ const homeView = side => { if (side === 'L') { Object.assign(flat, { x: 22.5, y:
 over.addEventListener('pointerup', e => { if (e.button !== 1) return; const [x, y] = spot(e), t = e.timeStamp; if (t - midUp < 400) { const s = pane(x, y); if (s) homeView(s); midUp = 0; } else midUp = t; });   // double middle click: zoom all
 over.addEventListener('pointerdown', e => {
   if (!ready) return; over.setPointerCapture(e.pointerId); document.activeElement?.blur?.(); const [x, y] = spot(e), side = pane(x, y); if (!side) return;
-  fingers.set(e.pointerId, [x, y]);
-  if (e.pointerType === 'touch' && fingers.size === 2) { cancel(); const [a, b] = [...fingers.values()]; pinch = { side, d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; return; }
+  const isPen = e.pointerType === 'pen', isTouch = e.pointerType === 'touch';
+  if (isPen) {                                       // the pen always wins: drop whatever a finger or palm was doing
+    penState.seen = true; penState.down = true; penState.at = e.timeStamp; $('pressBox').hidden = false;
+    if (pinch || (drag && drag.touch)) { if (drag?.view) viewBack(drag.view); else if (pinch?.view) viewBack(pinch.view); for (const id of fingers.keys()) palms.add(id); fingers.clear(); pinch = null; drag = null; }
+  }
+  if (isTouch && penState.seen && (penState.down || e.timeStamp - penState.at < 700 || (drag && !drag.touch))) { palms.add(e.pointerId); return; }
+  if (isTouch) fingers.set(e.pointerId, [x, y]);
+  if (isTouch && penState.seen && fingers.size === 1 && !drag) { drag = { kind: 'cam', side, spin: side === 'R', x, y, touch: true, view: viewNow() }; wake(); return; }
+  if (e.pointerType === 'touch' && fingers.size === 2) { const view = drag?.view || viewNow(); if (drag?.touch) drag = null; cancel(); const [a, b] = [...fingers.values()]; pinch = { side, d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, view }; return; }
   if (drag) return;
   const q = pick(x, y, side), add = e.ctrlKey || e.metaKey;
+  if (isPen && (e.button === 5 || e.buttons & 32)) { if (q) { drag = { kind: 'erase', side }; eraseAt(q); } return; }      // the eraser end of the pen rubs out, whatever tool is on
   // Navigation as in Autodesk Inventor: middle drag pans, Shift + middle orbits, Ctrl + middle zooms; hold F2 / F3 / F4
   // and drag with the left button to pan / zoom / orbit. Also: Shift + left drag or right drag orbits freely,
   // Alt + left drag rolls the view about the line of sight, Space + drag pans.
@@ -300,11 +314,11 @@ over.addEventListener('pointerdown', e => {
   else if (tool === 'push') { drag = { kind: 'push', side, q }; densify(q); }
 });
 over.addEventListener('pointermove', e => {
-  if (!ready) return; const [x, y] = spot(e);
+  if (!ready || palms.has(e.pointerId)) return; const [x, y] = spot(e); if (e.pointerType === 'pen') penState.at = e.timeStamp;
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [x, y]);
   if (pinch) { if (fingers.size < 2) return; const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; panBy(pinch.side, mx - pinch.x, my - pinch.y, true); zoomAt(pinch.side, mx, my, d / pinch.d); Object.assign(pinch, { d, x: mx, y: my }); return; }
   if (!drag) { const s = pane(x, y); mark(s && pick(x, y, s), s); over.style.cursor = !hover ? 'grab' : tool === 'move' ? 'default' : 'crosshair'; wake(); return; }
-  const d = drag, within = pane(x, y) === d.side; if (d.x0 !== undefined && Math.hypot(x - d.x0, y - d.y0) > 3) d.moved = true;
+  const d = drag, within = pane(x, y) === d.side; if (d.x0 !== undefined && Math.hypot(x - d.x0, y - d.y0) > (e.pointerType === 'mouse' ? 3 : 7)) d.moved = true;   // a pen tip slips a little on glass
   if (d.kind === 'cam') { if (d.zoom) zoomAt(d.side, d.x0, d.y0, Math.exp((d.y - y) * .008)); else if (d.spin === 'roll') { const cx = R.x + R.w / 2, cy = R.y + R.h / 2; let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx); a = Math.atan2(Math.sin(a), Math.cos(a)); panBy('R', a, 0, 'roll'); } else panBy(d.side, x - d.x, y - d.y, d.spin); d.x = x; d.y = y; hover = null; return; }
   if (d.kind === 'spin') { const c = d.g.c, a = Math.atan2(y - c[1], x - c[0]), r = Math.hypot(x - c[0], y - c[1]); d.now = a; let k = clamp(r / d.r0, .08, 8); if (Math.abs(k - 1) < .04) k = 1; let t = a - d.a0; if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12; const Q = new THREE.Quaternion().setFromAxisAngle(d.g.q.n, -t); carry(d.items, d.g.q.p, d.g.q.p, Q, k); touch(d.items.map(i => i.s)); return; }
   const list = d.kind === 'draw' && e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -325,6 +339,8 @@ over.addEventListener('pointermove', e => {
   wake(true);
 });
 function finish(e) {
+  if (e.pointerType === 'pen') { penState.down = false; penState.at = e.timeStamp; }
+  if (palms.delete(e.pointerId)) return;
   fingers.delete(e.pointerId); if (pinch) { if (!fingers.size) pinch = null; return; } if (!drag) return; const d = drag; drag = null;
   if (d.kind === 'draw') { const s = draft; draft = null; s.nodes = fit(d.trail, ui.smooth); const P = ink.build(s), a = d.trail[0].p, b = d.trail[d.trail.length - 1].p;
     if (P.len > 1.5 && a.distanceTo(b) < Math.max(.3, 12 / pxPerCm(d.side, a))) { s.nodes.pop(); s.closed = true; s.fill = style.fill; ink.build(s); } else if (style.closed && s.nodes.length > 2) { s.closed = true; s.fill = style.fill; ink.build(s); }
@@ -356,7 +372,7 @@ const HINTS = {
 function setTool(t) { if (tool === 'pen' && t !== 'pen') endPen(); tool = t; if (t !== 'move' && picked.size) { picked.clear(); reflow(); } document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t)); $('hint').textContent = HINTS[t]; const br = t === 'push' || t === 'erase'; $('setBrush').hidden = !br; $('setSmooth').hidden = t !== 'draw'; buttons(); wake(); }
 function buttons() {
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; $('selActs').hidden = !picked.size; const s = chosen()[0] || style, k = mm();
-  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
+  $('grp').disabled = $('treeDel').disabled = !picked.size; $('ungrp').disabled = !tops().some(n => n.kids); $('press').checked = !!ui.press; $('zones').checked = !!ui.zones; $('zoneKey').hidden = !ui.zones; $('treeBtn').setAttribute('aria-pressed', !!ui.tree); $('tree').hidden = !ui.tree; if (document.activeElement !== $('hand')) $('hand').value = ui.hand;
   $('width').value = s.width * 10; $('oWidth').textContent = (s.width * k).toFixed(1) + ' mm'; $('taper').value = s.taper; $('oTaper').textContent = Math.round(s.taper * 100) + '%'; $('gap').value = s.gap * 10; $('oGap').textContent = s.gap ? (s.gap * k).toFixed(1) + ' mm' : 'Off';
   $('smooth').value = ui.smooth; $('oSmooth').textContent = Math.round(ui.smooth * 100) + '%'; $('brush').value = ui.brush * 10; $('oBrush').textContent = Math.round(ui.brush * 2 * k) + ' mm';
   $('closed').setAttribute('aria-pressed', s.closed); $('fill').setAttribute('aria-pressed', s.fill); document.querySelectorAll('#inks button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ink === s.ink)); document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.look === ui.look)); $('paper').setAttribute('aria-pressed', !!ui.paper); $('tone').value = ui.tone; $('light').value = ui.light;
@@ -371,6 +387,7 @@ $('inks').innerHTML = [['black', '#101012', 'Black'], ['grey', '#7c7a7d', 'Grey 
 $('inks').onclick = e => { const b = e.target.closest('button'); if (b) change('ink', b.dataset.ink, true); };
 $('tools').onclick = e => { const b = e.target.closest('button'); if (b) setTool(b.dataset.tool); };
 $('look').onclick = e => { const b = e.target.closest('button'); if (b) { ui.look = +b.dataset.look; looks(); store(); } };
+$('press').onchange = e => { ui.press = +e.target.checked; store(); };
 $('zones').onchange = e => { ui.zones = +e.target.checked; looks(); store(); };
 $('treeBtn').onclick = () => { ui.tree = ui.tree ? 0 : 1; buttons(); store(); };
 $('hand').onchange = e => { ui.hand = clamp(Math.round(+e.target.value) || 190, 140, 240); e.target.value = ui.hand; stamp = Date.now(); buttons(); store(); toDisk(); };

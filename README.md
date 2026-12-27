@@ -36,6 +36,15 @@ In `data/` next to `compose.yaml`:
 
 Click the "Saved" button in the studio to open a snapshot. Back up the `data` folder to back up everything.
 
+## Drawing with a pen (Surface Pen and others)
+
+- Press harder for a wider line, and lay the pen over to widen it a little more. The "Pen pressure" box at the bottom turns this off.
+- The eraser end rubs out, whatever tool is selected.
+- Hold the side button and drag to turn the 3D hand (on the flat side it moves the sheet).
+- Once a pen has been used, fingers only move the view: one finger turns or pans, two fingers pinch to zoom. A palm resting on the screen while the pen is down or close to it is ignored.
+
+If Windows shows a ring or a right-click box when you hold the pen down, turn off "press and hold for right-click" in Windows' Pen settings.
+
 ## Update
 
 Download the ZIP again, copy it over the same folder (leave `data` alone) and run `sudo docker compose up -d --build` again.
